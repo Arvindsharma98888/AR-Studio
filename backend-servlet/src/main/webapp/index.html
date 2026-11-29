@@ -3,12 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AR Studio • Java Servlet &amp; Scene DB Dashboard</title>
+  <meta name="color-scheme" content="dark" />
+  <title>AR Studio • Interactive 3D &amp; Java Servlet Console</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
     :root {
+      color-scheme: dark;
       --bg: #0f172a;
       --surface: #1e293b;
-      --surface-glass: rgba(30, 41, 59, 0.78);
+      --surface-glass: rgba(30, 41, 59, 0.82);
       --border: #334155;
       --text: #f8fafc;
       --muted: #94a3b8;
@@ -16,108 +19,670 @@
       --emerald: #10b981;
       --amber: #fbbf24;
       --red: #ef4444;
+      accent-color: var(--cyan);
     }
+
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
     body {
-      background: radial-gradient(circle at top right, #1e293b 0%, var(--bg) 55%);
+      background: radial-gradient(circle at top right, #1e293b 0%, var(--bg) 60%);
       color: var(--text);
       min-height: 100vh;
-      padding: 20px;
+      padding: 18px;
     }
-    .container { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+
+    .container { max-width: 1220px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+
     header {
       display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
-      background: var(--surface-glass); border: 1px solid var(--border); border-radius: 18px;
-      padding: 18px 22px; backdrop-filter: blur(12px);
+      background: var(--surface-glass); border: 1px solid var(--border); border-radius: 16px;
+      padding: 16px 20px; backdrop-filter: blur(12px);
     }
-    .title h1 { font-size: 1.45rem; font-weight: 700; }
-    .title p { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
+    .title h1 { font-size: 1.35rem; font-weight: 700; }
+    .title p { color: var(--muted); font-size: 0.85rem; margin-top: 3px; }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .status-pill {
-      padding: 7px 14px; border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+      padding: 6px 13px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
       background: rgba(16, 185, 129, 0.16); color: var(--emerald); border: 1px solid rgba(16, 185, 129, 0.45);
     }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; }
+
+    .studio-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; }
+    @media (max-width: 960px) { .studio-grid { grid-template-columns: 1fr; } }
+
     .card {
       background: var(--surface-glass); border: 1px solid var(--border); border-radius: 16px;
-      padding: 18px; display: flex; flex-direction: column; gap: 14px;
+      padding: 16px; display: flex; flex-direction: column; gap: 12px;
     }
-    .card h2 { font-size: 1.05rem; color: var(--cyan); display: flex; align-items: center; justify-content: space-between; }
+    .card h2 {
+      font-size: 1rem; color: var(--cyan); display: flex; align-items: center;
+      justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    }
+
+    /* Interactive 3D & Camera AR Viewport */
+    .viewport-wrap {
+      position: relative; width: 100%; height: 400px; border-radius: 14px; overflow: hidden;
+      border: 1px solid var(--border); background: radial-gradient(circle at center, #172554 0%, #090f1d 100%);
+      user-select: none; touch-action: none;
+    }
+    #arVideoBg {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; z-index: 1;
+    }
+    #studioCanvas {
+      position: relative; z-index: 2; width: 100%; height: 100%; display: block; cursor: crosshair;
+    }
+    .hud-top {
+      position: absolute; top: 10px; left: 10px; right: 10px; z-index: 3;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; pointer-events: none;
+    }
+    .hud-pill {
+      pointer-events: auto; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255, 255, 255, 0.16);
+      color: var(--text); padding: 6px 11px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      backdrop-filter: blur(8px);
+    }
+    .hud-bottom {
+      position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 3;
+      background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px; padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 10px;
+      align-items: center; justify-content: space-between; backdrop-filter: blur(8px);
+    }
+
+    .brush-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 640px) { .brush-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    .brush-btn {
+      background: #0b1220; color: var(--muted); border: 1px solid var(--border);
+      border-radius: 10px; padding: 8px 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+      text-align: center; transition: all 0.15s ease;
+    }
+    .brush-btn.active {
+      background: rgba(56, 189, 248, 0.18); color: var(--cyan); border-color: var(--cyan);
+    }
+
+    .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: center; }
+    @media (max-width: 600px) { .controls-row { grid-template-columns: 1fr; } }
+    .slider-group { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+    .slider-group input[type="range"] { width: 100%; cursor: pointer; }
+
+    @supports not (accent-color: var(--cyan)) {
+      input[type="range"] { -webkit-appearance: none; appearance: none; height: 6px; background: var(--border); border-radius: 4px; }
+      input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--cyan); }
+    }
+
     .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     @media (max-width: 600px) { .form-row { grid-template-columns: 1fr; } }
-    input, select {
+    input[type="text"], select {
       width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
-      background: #0b1220; color: var(--text); font-size: 0.9rem;
+      background: #0b1220; color: var(--text); font-size: 0.88rem;
     }
+
     button {
-      border: none; border-radius: 10px; padding: 10px 16px; font-weight: 600; cursor: pointer;
-      transition: opacity 0.15s ease; font-size: 0.9rem;
+      border: none; border-radius: 10px; padding: 9px 14px; font-weight: 600; cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.1s ease; font-size: 0.85rem;
     }
-    button:hover { opacity: 0.9; }
+    button:hover { opacity: 0.92; }
+    button:active { transform: scale(0.98); }
     .btn-primary { background: var(--cyan); color: #082f49; }
+    .btn-emerald { background: var(--emerald); color: #022c22; }
+    .btn-amber { background: rgba(251, 191, 36, 0.2); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.5); }
+    .btn-ghost { background: rgba(148, 163, 184, 0.14); color: var(--text); border: 1px solid var(--border); }
     .btn-danger { background: rgba(239, 68, 68, 0.18); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.45); padding: 6px 10px; font-size: 0.8rem; }
-    .list { display: flex; flex-direction: column; gap: 10px; }
+
+    .btn-group { display: flex; flex-wrap: wrap; gap: 8px; }
+    .list { display: flex; flex-direction: column; gap: 9px; max-height: 360px; overflow-y: auto; }
     .item {
-      background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border); border-radius: 12px;
-      padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      background: rgba(15, 23, 42, 0.88); border: 1px solid var(--border); border-radius: 12px;
+      padding: 11px 13px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
     }
-    .item-meta { font-size: 0.8rem; color: var(--muted); margin-top: 3px; }
+    .item.clickable { cursor: pointer; }
+    .item.clickable:hover { border-color: var(--cyan); }
+    .item-meta { font-size: 0.78rem; color: var(--muted); margin-top: 3px; }
     .badge {
-      font-size: 0.75rem; padding: 3px 8px; border-radius: 6px; font-weight: 600;
+      font-size: 0.72rem; padding: 3px 8px; border-radius: 6px; font-weight: 600;
       background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35);
     }
-    footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 8px 0 16px; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; z-index: 50; padding: 10px 16px; border-radius: 10px;
+      background: #0284c7; color: #fff; font-weight: 600; font-size: 0.85rem;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); display: none;
+    }
+    footer { text-align: center; color: var(--muted); font-size: 0.78rem; padding: 6px 0 12px; }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
       <div class="title">
-        <h1>AR Studio • Java Servlet Scene Console</h1>
-        <p>Review 2 Servlet Architecture (SceneServlet • ObjectCatalogServlet • HealthServlet)</p>
+        <h1>AR Studio • Interactive 3D &amp; Java Servlet Console</h1>
+        <p>Tap floor to place 3D objects, drag to move, use sliders to scale/rotate, and Save/Load via Java Servlets</p>
       </div>
-      <div id="healthPill" class="status-pill">Connecting to Servlet…</div>
+      <div class="header-actions">
+        <button id="btnCameraAr" class="btn-amber" type="button" onclick="toggleCameraAr()">Enable Camera AR</button>
+        <div id="healthPill" class="status-pill">Connecting to Servlet…</div>
+      </div>
     </header>
 
-    <div class="grid">
+    <div class="studio-grid">
+      <!-- LEFT: Interactive 3D / AR Studio -->
       <section class="card">
-        <h2><span>Create &amp; Persist AR Scene</span><span class="badge">POST /api/scenes</span></h2>
+        <h2>
+          <span>Interactive 3D / AR Viewport</span>
+          <span class="badge" id="placedCountBadge">0 Placed Objects</span>
+        </h2>
+
+        <div class="viewport-wrap" id="viewportWrap">
+          <video id="arVideoBg" autoplay playsinline muted></video>
+          <canvas id="studioCanvas"></canvas>
+          <div class="hud-top">
+            <span class="hud-pill" id="modeStatusPill">3D Studio Mode • Click floor to place</span>
+            <span class="hud-pill" id="selectedObjPill">No object selected</span>
+          </div>
+          <div class="hud-bottom">
+            <div class="btn-group">
+              <button class="btn-primary" type="button" onclick="placeAtRandomOrCenter()">+ Place Selected</button>
+              <button class="btn-ghost" type="button" onclick="resetCameraView()">Reset View</button>
+              <button class="btn-danger" type="button" onclick="deleteSelectedObject()">Delete Selected</button>
+              <button class="btn-danger" type="button" onclick="clearSceneObjects()">Clear All</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="brush-bar" id="brushBar"></div>
+
+        <div class="controls-row">
+          <div class="slider-group">
+            <label for="scaleRange">Selected Scale: <strong id="scaleValLabel">1.0x</strong></label>
+            <input id="scaleRange" type="range" min="0.2" max="3.5" step="0.1" value="1.0" oninput="updateSelectedTransform()" />
+          </div>
+          <div class="slider-group">
+            <label for="rotRange">Selected Rotation (Yaw): <strong id="rotValLabel">0°</strong></label>
+            <input id="rotRange" type="range" min="0" max="360" step="5" value="0" oninput="updateSelectedTransform()" />
+          </div>
+        </div>
+
         <div class="form-row">
           <input id="sceneName" type="text" placeholder="Scene Name (e.g. Study Desk AR)" />
           <select id="platform">
+            <option value="Web-AR">Web-AR (Three.js)</option>
             <option value="Android">Android (ARCore)</option>
             <option value="iOS">iOS (ARKit)</option>
-            <option value="Web-AR">Web-AR (Three.js)</option>
           </select>
         </div>
-        <div class="form-row">
-          <select id="objectType">
-            <option value="CUBE">3D Cube (0.16m)</option>
-            <option value="SPHERE">3D Sphere (r=0.10m)</option>
-            <option value="CYLINDER">3D Cylinder</option>
-            <option value="CHAIR">Modern Chair (Compound)</option>
-            <option value="TABLE">Study Table (Compound)</option>
-            <option value="PLANT">Potted Plant (Compound)</option>
-          </select>
-          <input id="scaleInput" type="number" step="0.1" min="0.2" max="3.5" value="1.0" placeholder="Scale (0.2 - 3.5)" />
-        </div>
-        <button class="btn-primary" onclick="createScene()">Save Scene to Database</button>
+        <button class="btn-emerald" type="button" onclick="saveCurrentSceneToServlet()">Save Active 3D Scene to Database (POST /api/scenes)</button>
       </section>
 
-      <section class="card">
-        <h2><span>OOP Geometry Catalog</span><span class="badge">GET /api/objects</span></h2>
-        <div id="catalogList" class="list"></div>
-      </section>
+      <!-- RIGHT: Catalog & Persisted Scenes -->
+      <div style="display:flex; flex-direction:column; gap:18px;">
+        <section class="card">
+          <h2><span>OOP Geometry Catalog (Click to Select)</span><span class="badge">GET /api/objects</span></h2>
+          <div id="catalogList" class="list"></div>
+        </section>
+
+        <section class="card">
+          <h2><span>Persisted AR Scenes (Load or Delete)</span><span class="badge">GET / DELETE /api/scenes</span></h2>
+          <div id="scenesList" class="list"></div>
+        </section>
+      </div>
     </div>
-
-    <section class="card">
-      <h2><span>Persisted AR Scenes (Relational Store)</span><span class="badge">GET / DELETE /api/scenes</span></h2>
-      <div id="scenesList" class="list"></div>
-    </section>
 
     <footer>AR Studio Team — Aditya Raj • Abhishek Kumar • Arvind Sharma • Ankit Chauhan</footer>
   </div>
 
+  <div id="toast" class="toast"></div>
+
   <script>
+    const OBJECT_TYPES = [
+      { type: 'CUBE', label: 'Cube', color: 0x0284c7 },
+      { type: 'SPHERE', label: 'Sphere', color: 0xe11d48 },
+      { type: 'CYLINDER', label: 'Cylinder', color: 0x059669 },
+      { type: 'CHAIR', label: 'Chair', color: 0x334155 },
+      { type: 'TABLE', label: 'Table', color: 0x92400e },
+      { type: 'PLANT', label: 'Plant', color: 0x16a34a }
+    ];
+
+    let activeBrush = 'CUBE';
+    let sceneObjects = []; // { id, objectType, posX, posY, posZ, rotY, scale, mesh }
+    let selectedUid = null;
+    let nextUid = 1;
+    let cameraStream = null;
+
+    // Three.js state
+    let hasThree = typeof THREE !== 'undefined';
+    let threeScene, threeCamera, threeRenderer, raycaster, floorPlane;
+    let orbitYaw = 0.65, orbitPitch = 0.55, orbitDist = 2.4;
+    let pointerMode = null; // 'dragObject' | 'orbit'
+    let pointerDownPos = { x: 0, y: 0 };
+    let pointerMoved = false;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => { t.style.display = 'none'; }, 2400);
+    }
+
+    function setupBrushBar() {
+      const bar = document.getElementById('brushBar');
+      bar.replaceChildren();
+      for (const item of OBJECT_TYPES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'brush-btn' + (item.type === activeBrush ? ' active' : '');
+        btn.textContent = item.label;
+        btn.dataset.type = item.type;
+        btn.onclick = () => selectBrush(item.type);
+        bar.appendChild(btn);
+      }
+    }
+
+    function selectBrush(type) {
+      activeBrush = type;
+      document.querySelectorAll('.brush-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.type === type);
+      });
+      showToast(`Selected tool: ${type}`);
+    }
+
+    function buildThreeMesh(type) {
+      const group = new THREE.Group();
+      if (type === 'CUBE') {
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.24, 0.24),
+          new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.25, metalness: 0.15 })
+        );
+        m.position.y = 0.12;
+        group.add(m);
+      } else if (type === 'SPHERE') {
+        const m = new THREE.Mesh(
+          new THREE.SphereGeometry(0.15, 28, 28),
+          new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.18, metalness: 0.35 })
+        );
+        m.position.y = 0.15;
+        group.add(m);
+      } else if (type === 'CYLINDER') {
+        const m = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.11, 0.11, 0.28, 28),
+          new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.28, metalness: 0.12 })
+        );
+        m.position.y = 0.14;
+        group.add(m);
+      } else if (type === 'CHAIR') {
+        const seatMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35 });
+        const legMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.45 });
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.32), seatMat);
+        seat.position.y = 0.24;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.04), seatMat);
+        back.position.set(0, 0.38, -0.14);
+        group.add(seat, back);
+        const legGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.24, 12);
+        [[-0.12, 0.12, -0.12], [0.12, 0.12, -0.12], [-0.12, 0.12, 0.12], [0.12, 0.12, 0.12]].forEach(([x, y, z]) => {
+          const leg = new THREE.Mesh(legGeo, legMat);
+          leg.position.set(x, y, z);
+          group.add(leg);
+        });
+      } else if (type === 'TABLE') {
+        const topMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.3 });
+        const legMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.45 });
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.04, 0.38), topMat);
+        deck.position.y = 0.30;
+        group.add(deck);
+        const postGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.30, 12);
+        [[-0.22, 0.15, -0.14], [0.22, 0.15, -0.14], [-0.22, 0.15, 0.14], [0.22, 0.15, 0.14]].forEach(([x, y, z]) => {
+          const post = new THREE.Mesh(postGeo, legMat);
+          post.position.set(x, y, z);
+          group.add(post);
+        });
+      } else {
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 0.18, 20),
+          new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.45 }));
+        pot.position.y = 0.09;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.18, 10),
+          new THREE.MeshStandardMaterial({ color: 0x15803d }));
+        stem.position.y = 0.24;
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.12, 18, 18),
+          new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.25 }));
+        leaf.position.y = 0.36;
+        group.add(pot, stem, leaf);
+      }
+
+      // Selection ring underneath
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.18, 0.21, 32),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.004;
+      ring.visible = false;
+      ring.name = 'selectionRing';
+      group.add(ring);
+      return group;
+    }
+
+    function updateThreeCamera() {
+      if (!hasThree || !threeCamera) return;
+      const cx = orbitDist * Math.cos(orbitPitch) * Math.sin(orbitYaw);
+      const cy = orbitDist * Math.sin(orbitPitch);
+      const cz = orbitDist * Math.cos(orbitPitch) * Math.cos(orbitYaw);
+      threeCamera.position.set(cx, Math.max(0.25, cy), cz);
+      threeCamera.lookAt(0, 0.12, 0);
+    }
+
+    function resetCameraView() {
+      orbitYaw = 0.65; orbitPitch = 0.55; orbitDist = 2.4;
+      updateThreeCamera();
+      if (!hasThree) drawFallback2D();
+    }
+
+    function initViewport() {
+      const canvas = document.getElementById('studioCanvas');
+      const wrap = document.getElementById('viewportWrap');
+
+      if (hasThree) {
+        threeScene = new THREE.Scene();
+        threeCamera = new THREE.PerspectiveCamera(48, wrap.clientWidth / wrap.clientHeight, 0.05, 50);
+        threeRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+        threeRenderer.setSize(wrap.clientWidth, wrap.clientHeight);
+        threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+        threeScene.add(new THREE.AmbientLight(0xffffff, 0.75));
+        const dir = new THREE.DirectionalLight(0xffffff, 0.9);
+        dir.position.set(2.5, 4, 2.5);
+        threeScene.add(dir);
+
+        const grid = new THREE.GridHelper(3.0, 18, 0x38bdf8, 0x334155);
+        threeScene.add(grid);
+
+        raycaster = new THREE.Raycaster();
+        floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        updateThreeCamera();
+
+        window.addEventListener('resize', () => {
+          if (!threeRenderer) return;
+          threeCamera.aspect = wrap.clientWidth / wrap.clientHeight;
+          threeCamera.updateProjectionMatrix();
+          threeRenderer.setSize(wrap.clientWidth, wrap.clientHeight);
+        });
+
+        (function animate() {
+          requestAnimationFrame(animate);
+          threeRenderer.render(threeScene, threeCamera);
+        })();
+      } else {
+        document.getElementById('modeStatusPill').textContent = 'Offline 2.5D Studio • Click grid to place';
+        drawFallback2D();
+      }
+
+      bindCanvasEvents(canvas, wrap);
+    }
+
+    function getNormalizedCoords(evt, canvas) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: ((evt.clientX - rect.left) / rect.width) * 2 - 1,
+        y: -((evt.clientY - rect.top) / rect.height) * 2 + 1,
+        px: evt.clientX - rect.left,
+        py: evt.clientY - rect.top,
+        w: rect.width,
+        h: rect.height
+      };
+    }
+
+    function bindCanvasEvents(canvas, wrap) {
+      canvas.addEventListener('pointerdown', (e) => {
+        pointerDownPos = { x: e.clientX, y: e.clientY };
+        pointerMoved = false;
+        canvas.setPointerCapture(e.pointerId);
+
+        if (hasThree) {
+          const ndc = getNormalizedCoords(e, canvas);
+          raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), threeCamera);
+          const meshes = sceneObjects.map(o => o.mesh).filter(Boolean);
+          const hits = raycaster.intersectObjects(meshes, true);
+          if (hits.length > 0) {
+            let root = hits[0].object;
+            while (root.parent && !root.userData.uid) root = root.parent;
+            if (root.userData.uid) {
+              selectSceneObject(root.userData.uid);
+              pointerMode = 'dragObject';
+              return;
+            }
+          }
+          pointerMode = 'orbit';
+        } else {
+          const ndc = getNormalizedCoords(e, canvas);
+          const hit = findFallbackObjectAt(ndc.px, ndc.py, ndc.w, ndc.h);
+          if (hit) {
+            selectSceneObject(hit.uid);
+            pointerMode = 'dragObject';
+          } else {
+            pointerMode = 'place';
+          }
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        const dx = e.clientX - pointerDownPos.x;
+        const dy = e.clientY - pointerDownPos.y;
+        if (Math.hypot(dx, dy) > 4) pointerMoved = true;
+        if (!pointerMode) return;
+
+        if (pointerMode === 'dragObject' && selectedUid !== null) {
+          const obj = sceneObjects.find(o => o.uid === selectedUid);
+          if (!obj) return;
+          if (hasThree) {
+            const ndc = getNormalizedCoords(e, canvas);
+            raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), threeCamera);
+            const pt = new THREE.Vector3();
+            if (raycaster.ray.intersectPlane(floorPlane, pt)) {
+              obj.posX = Math.max(-1.35, Math.min(1.35, Number(pt.x.toFixed(2))));
+              obj.posZ = Math.max(-1.35, Math.min(1.35, Number(pt.z.toFixed(2))));
+              obj.mesh.position.set(obj.posX, obj.posY, obj.posZ);
+            }
+          } else {
+            const ndc = getNormalizedCoords(e, canvas);
+            obj.posX = Number((((ndc.px / ndc.w) - 0.5) * 2.4).toFixed(2));
+            obj.posZ = Number((((ndc.py / ndc.h) - 0.5) * 2.4).toFixed(2));
+            drawFallback2D();
+          }
+        } else if (pointerMode === 'orbit' && hasThree && pointerMoved) {
+          orbitYaw -= e.movementX * 0.008;
+          orbitPitch = Math.max(0.15, Math.min(1.35, orbitPitch + e.movementY * 0.006));
+          updateThreeCamera();
+        }
+      });
+
+      canvas.addEventListener('pointerup', (e) => {
+        if (!pointerMoved && (pointerMode === 'orbit' || pointerMode === 'place')) {
+          if (hasThree) {
+            const ndc = getNormalizedCoords(e, canvas);
+            raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), threeCamera);
+            const pt = new THREE.Vector3();
+            if (raycaster.ray.intersectPlane(floorPlane, pt)) {
+              const x = Math.max(-1.3, Math.min(1.3, Number(pt.x.toFixed(2))));
+              const z = Math.max(-1.3, Math.min(1.3, Number(pt.z.toFixed(2))));
+              addObjectToScene(activeBrush, x, 0, z, 0, parseFloat(document.getElementById('scaleRange').value || '1.0'));
+            }
+          } else {
+            const ndc = getNormalizedCoords(e, canvas);
+            const x = Number((((ndc.px / ndc.w) - 0.5) * 2.4).toFixed(2));
+            const z = Number((((ndc.py / ndc.h) - 0.5) * 2.4).toFixed(2));
+            addObjectToScene(activeBrush, x, 0, z, 0, parseFloat(document.getElementById('scaleRange').value || '1.0'));
+          }
+        }
+        pointerMode = null;
+      });
+
+      canvas.addEventListener('wheel', (e) => {
+        if (!hasThree) return;
+        e.preventDefault();
+        orbitDist = Math.max(1.0, Math.min(4.5, orbitDist + e.deltaY * 0.002));
+        updateThreeCamera();
+      }, { passive: false });
+    }
+
+    function addObjectToScene(type, posX, posY, posZ, rotY, scale) {
+      const uid = nextUid++;
+      const cleanScale = Math.max(0.2, Math.min(3.5, Number(scale) || 1.0));
+      const cleanRot = Number(rotY) || 0;
+      let mesh = null;
+      if (hasThree) {
+        mesh = buildThreeMesh(type);
+        mesh.userData.uid = uid;
+        mesh.position.set(posX, posY, posZ);
+        mesh.scale.setScalar(cleanScale);
+        mesh.rotation.y = (cleanRot * Math.PI) / 180;
+        threeScene.add(mesh);
+      }
+      sceneObjects.push({ uid, objectType: type, posX, posY, posZ, rotY: cleanRot, scale: cleanScale, mesh });
+      selectSceneObject(uid);
+      updateSceneCounters();
+      if (!hasThree) drawFallback2D();
+    }
+
+    function placeAtRandomOrCenter() {
+      const offset = (sceneObjects.length % 5 - 2) * 0.35;
+      addObjectToScene(activeBrush, Number(offset.toFixed(2)), 0, Number((((sceneObjects.length % 3) - 1) * 0.3).toFixed(2)), 0,
+        parseFloat(document.getElementById('scaleRange').value || '1.0'));
+    }
+
+    function selectSceneObject(uid) {
+      selectedUid = uid;
+      const obj = sceneObjects.find(o => o.uid === uid);
+      sceneObjects.forEach(o => {
+        if (o.mesh) {
+          const ring = o.mesh.getObjectByName('selectionRing');
+          if (ring) ring.visible = (o.uid === uid);
+        }
+      });
+      if (obj) {
+        document.getElementById('selectedObjPill').textContent = `Selected: ${obj.objectType} (#${obj.uid})`;
+        document.getElementById('scaleRange').value = obj.scale;
+        document.getElementById('scaleValLabel').textContent = `${obj.scale.toFixed(1)}x`;
+        document.getElementById('rotRange').value = obj.rotY;
+        document.getElementById('rotValLabel').textContent = `${Math.round(obj.rotY)}°`;
+      } else {
+        document.getElementById('selectedObjPill').textContent = 'No object selected';
+      }
+      if (!hasThree) drawFallback2D();
+    }
+
+    function updateSelectedTransform() {
+      const sc = parseFloat(document.getElementById('scaleRange').value);
+      const rot = parseFloat(document.getElementById('rotRange').value);
+      document.getElementById('scaleValLabel').textContent = `${sc.toFixed(1)}x`;
+      document.getElementById('rotValLabel').textContent = `${Math.round(rot)}°`;
+      const obj = sceneObjects.find(o => o.uid === selectedUid);
+      if (!obj) return;
+      obj.scale = sc;
+      obj.rotY = rot;
+      if (obj.mesh) {
+        obj.mesh.scale.setScalar(sc);
+        obj.mesh.rotation.y = (rot * Math.PI) / 180;
+      } else {
+        drawFallback2D();
+      }
+    }
+
+    function deleteSelectedObject() {
+      if (selectedUid === null) { showToast('Tap an object first to select it'); return; }
+      const idx = sceneObjects.findIndex(o => o.uid === selectedUid);
+      if (idx >= 0) {
+        const [removed] = sceneObjects.splice(idx, 1);
+        if (removed.mesh && threeScene) threeScene.remove(removed.mesh);
+      }
+      selectSceneObject(sceneObjects.length ? sceneObjects[sceneObjects.length - 1].uid : null);
+      updateSceneCounters();
+      if (!hasThree) drawFallback2D();
+    }
+
+    function clearSceneObjects() {
+      for (const o of sceneObjects) {
+        if (o.mesh && threeScene) threeScene.remove(o.mesh);
+      }
+      sceneObjects = [];
+      selectSceneObject(null);
+      updateSceneCounters();
+      if (!hasThree) drawFallback2D();
+    }
+
+    function updateSceneCounters() {
+      document.getElementById('placedCountBadge').textContent = `${sceneObjects.length} Placed Object${sceneObjects.length === 1 ? '' : 's'}`;
+    }
+
+    // Fallback 2.5D Canvas renderer if CDN is offline
+    function findFallbackObjectAt(px, py, w, h) {
+      for (let i = sceneObjects.length - 1; i >= 0; i--) {
+        const o = sceneObjects[i];
+        const sx = (o.posX / 2.4 + 0.5) * w;
+        const sy = (o.posZ / 2.4 + 0.5) * h;
+        if (Math.hypot(px - sx, py - sy) < 28 * o.scale) return o;
+      }
+      return null;
+    }
+
+    function drawFallback2D() {
+      const canvas = document.getElementById('studioCanvas');
+      const wrap = document.getElementById('viewportWrap');
+      canvas.width = wrap.clientWidth;
+      canvas.height = wrap.clientHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < canvas.width; x += 36) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+      }
+      for (let y = 0; y < canvas.height; y += 36) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+      }
+
+      for (const o of sceneObjects) {
+        const cx = (o.posX / 2.4 + 0.5) * canvas.width;
+        const cy = (o.posZ / 2.4 + 0.5) * canvas.height;
+        const r = 22 * o.scale;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((o.rotY * Math.PI) / 180);
+        ctx.fillStyle = o.uid === selectedUid ? '#38bdf8' : '#10b981';
+        ctx.fillRect(-r, -r, r * 2, r * 2);
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = o.uid === selectedUid ? 3 : 1;
+        ctx.strokeRect(-r, -r, r * 2, r * 2);
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 11px Segoe UI';
+        ctx.textAlign = 'center';
+        ctx.fillText(o.objectType, 0, 4);
+        ctx.restore();
+      }
+    }
+
+    async function toggleCameraAr() {
+      const video = document.getElementById('arVideoBg');
+      const btn = document.getElementById('btnCameraAr');
+      const pill = document.getElementById('modeStatusPill');
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(t => t.stop());
+        cameraStream = null;
+        video.srcObject = null;
+        video.style.display = 'none';
+        btn.textContent = 'Enable Camera AR';
+        pill.textContent = '3D Studio Mode • Click floor to place';
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('Camera API unavailable in this browser');
+        return;
+      }
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = cameraStream;
+        video.style.display = 'block';
+        btn.textContent = 'Stop Camera AR';
+        pill.textContent = 'LIVE CAMERA AR • Drag & place 3D models';
+      } catch (err) {
+        showToast('Camera permission denied or no webcam found');
+      }
+    }
+
     async function loadHealth() {
       try {
         const res = await fetch('/api/health');
@@ -132,62 +697,139 @@
     async function loadCatalog() {
       const res = await fetch('/api/objects');
       const data = await res.json();
-      const el = document.getElementById('catalogList');
-      el.innerHTML = data.objects.map(o => `
-        <div class="item">
-          <div>
-            <strong>${o.name}</strong> <span class="badge">${o.compound ? 'Compound' : 'Primitive'}</span>
-            <div class="item-meta">${o.triangles} tris • Bounding Vol: ${o.boundingVolumeM3} m³</div>
-          </div>
-          <span class="badge">${o.type}</span>
-        </div>
-      `).join('');
+      const list = document.getElementById('catalogList');
+      list.replaceChildren();
+      for (const o of data.objects) {
+        const row = document.createElement('div');
+        row.className = 'item clickable';
+        row.onclick = () => { selectBrush(o.type); placeAtRandomOrCenter(); };
+
+        const left = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = o.name + ' ';
+        const kind = document.createElement('span');
+        kind.className = 'badge';
+        kind.textContent = o.compound ? 'Compound' : 'Primitive';
+        const meta = document.createElement('div');
+        meta.className = 'item-meta';
+        meta.textContent = `${o.triangles} tris • Bounding Vol: ${o.boundingVolumeM3} m³ (Click to place)`;
+        left.append(title, kind, meta);
+
+        const right = document.createElement('span');
+        right.className = 'badge';
+        right.textContent = '+ ' + o.type;
+        row.append(left, right);
+        list.appendChild(row);
+      }
     }
 
     async function loadScenes() {
       const res = await fetch('/api/scenes');
       const data = await res.json();
-      const el = document.getElementById('scenesList');
+      const list = document.getElementById('scenesList');
+      list.replaceChildren();
       if (!data.scenes.length) {
-        el.innerHTML = '<div class="item"><span>No saved scenes yet. Create one above!</span></div>';
+        const empty = document.createElement('div');
+        empty.className = 'item';
+        empty.textContent = 'No saved scenes yet. Place 3D objects and click Save!';
+        list.appendChild(empty);
         return;
       }
-      el.innerHTML = data.scenes.map(s => `
-        <div class="item">
-          <div>
-            <strong>#${s.id} • ${s.sceneName}</strong> <span class="badge">${s.platform}</span>
-            <div class="item-meta">${s.objectCount} placed 3D object(s) • ${new Date(s.timestamp).toLocaleString()}</div>
-          </div>
-          <button class="btn-danger" onclick="deleteScene(${s.id})">Delete</button>
-        </div>
-      `).join('');
+      for (const s of data.scenes) {
+        const row = document.createElement('div');
+        row.className = 'item';
+
+        const left = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = `#${s.id} • ${s.sceneName} `;
+        const plat = document.createElement('span');
+        plat.className = 'badge';
+        plat.textContent = s.platform;
+        const meta = document.createElement('div');
+        meta.className = 'item-meta';
+        meta.textContent = `${s.objectCount} placed object(s) • ${new Date(s.timestamp).toLocaleString()}`;
+        left.append(title, plat, meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'btn-group';
+        const loadBtn = document.createElement('button');
+        loadBtn.type = 'button';
+        loadBtn.className = 'btn-primary';
+        loadBtn.textContent = 'Load in 3D';
+        loadBtn.onclick = () => loadSceneIntoStudio(s.id);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-danger';
+        delBtn.textContent = 'Delete';
+        delBtn.onclick = () => deleteScene(s.id);
+
+        actions.append(loadBtn, delBtn);
+        row.append(left, actions);
+        list.appendChild(row);
+      }
     }
 
-    async function createScene() {
+    async function loadSceneIntoStudio(id) {
+      const res = await fetch(`/api/scenes?id=${id}`);
+      const scene = await res.json();
+      clearSceneObjects();
+      if (scene.objects && scene.objects.length) {
+        for (const o of scene.objects) {
+          addObjectToScene(o.objectType, o.posX, o.posY, o.posZ, o.rotY, o.scale);
+        }
+        showToast(`Loaded "${scene.sceneName}" (${scene.objects.length} objects)`);
+      } else {
+        showToast(`"${scene.sceneName}" has 0 objects`);
+      }
+    }
+
+    async function saveCurrentSceneToServlet() {
       const sceneName = document.getElementById('sceneName').value.trim();
       const platform = document.getElementById('platform').value;
-      const objectType = document.getElementById('objectType').value;
-      const scale = parseFloat(document.getElementById('scaleInput').value || '1.0');
-      if (!sceneName) { alert('Please enter a scene name'); return; }
-      await fetch('/api/scenes', {
+      if (!sceneName) { showToast('Please enter a Scene Name'); return; }
+      if (!sceneObjects.length) {
+        placeAtRandomOrCenter();
+      }
+      const payload = {
+        sceneName,
+        platform,
+        objects: sceneObjects.map(o => ({
+          objectType: o.objectType,
+          posX: o.posX,
+          posY: o.posY,
+          posZ: o.posZ,
+          rotY: o.rotY,
+          scale: o.scale
+        }))
+      };
+      const res = await fetch('/api/scenes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sceneName,
-          platform,
-          objects: [{ objectType, posX: 0.0, posY: 0.0, posZ: -0.6, rotY: 0.0, scale }]
-        })
+        body: JSON.stringify(payload)
       });
-      document.getElementById('sceneName').value = '';
-      await Promise.all([loadScenes(), loadHealth()]);
+      if (res.ok) {
+        document.getElementById('sceneName').value = '';
+        showToast(`Saved "${sceneName}" (${payload.objects.length} objects)`);
+        await Promise.all([loadScenes(), loadHealth()]);
+      } else {
+        showToast('Failed to save scene');
+      }
     }
 
     async function deleteScene(id) {
       await fetch(`/api/scenes?id=${id}`, { method: 'DELETE' });
+      showToast(`Deleted scene #${id}`);
       await Promise.all([loadScenes(), loadHealth()]);
     }
 
-    Promise.all([loadHealth(), loadCatalog(), loadScenes()]);
+    window.addEventListener('DOMContentLoaded', () => {
+      setupBrushBar();
+      initViewport();
+      // Spawn one starter object so the 3D viewport is immediately interactive
+      addObjectToScene('TABLE', 0, 0, 0, 0, 1.0);
+      Promise.all([loadHealth(), loadCatalog(), loadScenes()]);
+    });
   </script>
 </body>
 </html>

@@ -170,7 +170,7 @@ public class Review2TestSuite {
                     HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, htmlResp.statusCode(), "Dashboard HTML status");
-            assertTrue(htmlResp.body().contains("Java Servlet Scene Console"), "Dashboard HTML content check");
+            assertTrue(htmlResp.body().contains("Java Servlet Console"), "Dashboard HTML content check");
 
             HttpResponse<String> objectsResp = client.send(
                     HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/objects")).GET().build(),
