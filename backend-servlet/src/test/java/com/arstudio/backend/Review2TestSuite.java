@@ -70,6 +70,7 @@ public class Review2TestSuite {
         runTest("14. AssetServlet GLB/GLTF Validation & Upload", Review2TestSuite::testAssetServlet);
         runTest("15. Live HTTP Server & ES Module Serving", Review2TestSuite::testLiveHttpAssets);
         runTest("16. AuthServlet, PBKDF2 Login, 401 & 403 Ownership Isolation", Review2TestSuite::testAuthAndOwnershipIsolation);
+        runTest("17. Concurrent DB Writes, Backup/Recovery & Auth Rate Limit", Review2TestSuite::testConcurrencyBackupAndRateLimit);
 
         System.out.printf("%nSummary: %d passed, %d failed%n", passed, failed);
         if (failed > 0) System.exit(1);
@@ -392,6 +393,64 @@ public class Review2TestSuite {
         assertEquals(401, invoke(ps, "GET", "/api/projects", Map.of(), "", tokenB).status, "Token revoked -> 401");
     }
 
+    private static void testConcurrencyBackupAndRateLimit() throws Exception {
+        Path tmp = Files.createTempDirectory("ar_conc");
+        DatabaseManager db = new DatabaseManager(tmp.resolve("conc.db"));
+        AuthServlet auth = new AuthServlet(db);
+
+        // Verify HTTPS X-Forwarded-Proto produces Secure Set-Cookie attribute
+        MockResponse httpsLogin = invokeWithHeaders(auth, "POST", "/api/auth", Map.of("action", "login"),
+                "{\"username\":\"arstudio-team\",\"password\":\"Demo@1234\"}",
+                Map.of("X-Forwarded-Proto", "https"));
+        assertEquals(200, httpsLogin.status, "HTTPS login -> 200");
+        assertTrue(httpsLogin.setCookie.contains("HttpOnly") && httpsLogin.setCookie.contains("Secure"),
+                "Set-Cookie under HTTPS must contain HttpOnly & Secure flags");
+
+        // Brute-force login rate limiter: 10 failed attempts -> 401, 11th -> 429
+        for (int i = 0; i < 10; i++) {
+            assertEquals(401, invoke(auth, "POST", "/api/auth", Map.of("action", "login"),
+                    "{\"username\":\"ratelimit_target\",\"password\":\"badpass\"}").status, "Failed attempt < 10 -> 401");
+        }
+        assertEquals(429, invoke(auth, "POST", "/api/auth", Map.of("action", "login"),
+                "{\"username\":\"ratelimit_target\",\"password\":\"badpass\"}").status, "11th attempt -> 429");
+
+        // Concurrent 6-thread database write & read consistency
+        int threads = 6;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(threads);
+        java.util.List<Throwable> errors = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        for (int i = 0; i < threads; i++) {
+            final int idx = i;
+            pool.submit(() -> {
+                try {
+                    SceneEntity saved = db.saveScene(new SceneEntity(
+                            0, 1L, "Concurrent Room " + idx, "Parallel", "Web-AR", "{}", 1000L, 1000L,
+                            List.of(new PlacedObjectEntity(0, 0, "CHAIR", "Chair " + idx,
+                                    idx * 0.5f, 0f, 0f, 0f, 0f, 0f, 1f, 1f, 1f, "#334155"))
+                    ));
+                    SceneEntity readBack = db.findById(saved.getId());
+                    if (readBack == null || readBack.getObjectCount() != 1) {
+                        throw new AssertionError("Concurrent read-back mismatch for " + idx);
+                    }
+                } catch (Throwable t) {
+                    errors.add(t);
+                } finally {
+                    latch.countDown();
+                }
+            });
+        }
+        assertTrue(latch.await(15, java.util.concurrent.TimeUnit.SECONDS), "Concurrent threads timed out");
+        pool.shutdownNow();
+        assertTrue(errors.isEmpty(), "Concurrent DB errors: " + errors);
+        assertTrue(db.count() >= 7, "All 6 concurrent scenes + starter persisted (" + db.count() + ")");
+
+        // Database online backup & recovery into fresh DatabaseManager
+        Path backupFile = tmp.resolve("backup_snapshot.db");
+        db.createDatabaseBackup(backupFile);
+        DatabaseManager recovered = new DatabaseManager(backupFile);
+        assertTrue(recovered.count() >= 7, "Recovered DB from backup must preserve scenes (" + recovered.count() + ")");
+    }
+
     private static String loginDemo(DatabaseManager db) throws Exception {
         MockResponse r = invoke(new AuthServlet(db), "POST", "/api/auth", Map.of("action", "login"),
                 "{\"username\":\"arstudio-team\",\"password\":\"Demo@1234\"}");
@@ -410,6 +469,7 @@ public class Review2TestSuite {
     private static class MockResponse {
         int status = 200;
         String body = "";
+        String setCookie = "";
     }
 
     private static MockResponse invoke(jakarta.servlet.http.HttpServlet servlet,
@@ -419,6 +479,15 @@ public class Review2TestSuite {
 
     private static MockResponse invoke(jakarta.servlet.http.HttpServlet servlet,
                                        String method, String uri, Map<String, String> params, String body, String bearerToken) throws Exception {
+        Map<String, String> headers = (bearerToken != null && !bearerToken.isBlank())
+                ? Map.of("Authorization", "Bearer " + bearerToken)
+                : Map.of();
+        return invokeWithHeaders(servlet, method, uri, params, body, headers);
+    }
+
+    private static MockResponse invokeWithHeaders(jakarta.servlet.http.HttpServlet servlet,
+                                                  String method, String uri, Map<String, String> params,
+                                                  String body, Map<String, String> reqHeaders) throws Exception {
         MockResponse result = new MockResponse();
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         PrintWriter writer = new PrintWriter(new OutputStreamWriter(buf, StandardCharsets.UTF_8), true);
@@ -429,8 +498,8 @@ public class Review2TestSuite {
             @Override public String getParameter(String name) { return params.get(name); }
             @Override public BufferedReader getReader() { return new BufferedReader(new StringReader(body)); }
             @Override public String getHeader(String name) {
-                if ("Authorization".equalsIgnoreCase(name) && bearerToken != null && !bearerToken.isBlank()) {
-                    return "Bearer " + bearerToken;
+                for (Map.Entry<String, String> e : reqHeaders.entrySet()) {
+                    if (e.getKey().equalsIgnoreCase(name)) return e.getValue();
                 }
                 return null;
             }
@@ -440,7 +509,12 @@ public class Review2TestSuite {
             @Override public void setStatus(int sc) { result.status = sc; }
             @Override public void setContentType(String type) {}
             @Override public void setCharacterEncoding(String charset) {}
-            @Override public void setHeader(String name, String value) {}
+            @Override public void setHeader(String name, String value) {
+                if ("Set-Cookie".equalsIgnoreCase(name)) result.setCookie = value;
+            }
+            @Override public void addHeader(String name, String value) {
+                if ("Set-Cookie".equalsIgnoreCase(name)) result.setCookie = value;
+            }
             @Override public PrintWriter getWriter() { return writer; }
         };
 

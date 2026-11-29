@@ -215,34 +215,48 @@ public class DatabaseManager implements SceneRepository {
                 if (rs.next()) currentVersion = rs.getInt(1);
             }
             if (currentVersion < SCHEMA_VERSION) {
-                addColumnIfMissing(conn, "users", "password_hash", "TEXT NOT NULL DEFAULT ''");
-                addColumnIfMissing(conn, "scenes", "project_id", "INTEGER NOT NULL DEFAULT 1");
-                addColumnIfMissing(conn, "scenes", "room_config_json", "TEXT NOT NULL DEFAULT '{}'");
-                addColumnIfMissing(conn, "scene_objects", "roughness", "REAL NOT NULL DEFAULT 0.35");
-                addColumnIfMissing(conn, "scene_objects", "metalness", "REAL NOT NULL DEFAULT 0.12");
-                addColumnIfMissing(conn, "scene_objects", "opacity", "REAL NOT NULL DEFAULT 1.0");
-                addColumnIfMissing(conn, "scene_objects", "material_preset", "TEXT NOT NULL DEFAULT 'custom'");
-                addColumnIfMissing(conn, "scene_objects", "parent_uid", "TEXT NOT NULL DEFAULT ''");
-                addColumnIfMissing(conn, "scene_objects", "asset_id", "INTEGER NOT NULL DEFAULT 0");
-                addColumnIfMissing(conn, "object_catalog", "category", "TEXT NOT NULL DEFAULT 'Primitives'");
-                stmt.execute("PRAGMA user_version = " + SCHEMA_VERSION);
+                conn.setAutoCommit(false);
+                try {
+                    addColumnIfMissing(conn, "users", "password_hash", "TEXT NOT NULL DEFAULT ''");
+                    addColumnIfMissing(conn, "scenes", "project_id", "INTEGER NOT NULL DEFAULT 1");
+                    addColumnIfMissing(conn, "scenes", "room_config_json", "TEXT NOT NULL DEFAULT '{}'");
+                    addColumnIfMissing(conn, "scene_objects", "roughness", "REAL NOT NULL DEFAULT 0.35");
+                    addColumnIfMissing(conn, "scene_objects", "metalness", "REAL NOT NULL DEFAULT 0.12");
+                    addColumnIfMissing(conn, "scene_objects", "opacity", "REAL NOT NULL DEFAULT 1.0");
+                    addColumnIfMissing(conn, "scene_objects", "material_preset", "TEXT NOT NULL DEFAULT 'custom'");
+                    addColumnIfMissing(conn, "scene_objects", "parent_uid", "TEXT NOT NULL DEFAULT ''");
+                    addColumnIfMissing(conn, "scene_objects", "asset_id", "INTEGER NOT NULL DEFAULT 0");
+                    addColumnIfMissing(conn, "object_catalog", "category", "TEXT NOT NULL DEFAULT 'Primitives'");
+                    try (Statement vs = conn.createStatement()) {
+                        vs.execute("PRAGMA user_version = " + SCHEMA_VERSION);
+                    }
+                    conn.commit();
+                } catch (SQLException migEx) {
+                    try { conn.rollback(); } catch (SQLException ignored) {}
+                    throw migEx;
+                } finally {
+                    try { conn.setAutoCommit(true); } catch (SQLException ignored) {}
+                }
             }
 
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_scenes_project ON scenes(project_id)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_objects_scene ON scene_objects(scene_id)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_versions_project ON project_versions(project_id)");
 
-            String demoHash = AuthUtil.hashPassword("Demo@1234");
-            try (PreparedStatement ups = conn.prepareStatement(
-                    "INSERT OR IGNORE INTO users (id, username, display_name, role, password_hash, created_at) VALUES (1, 'arstudio-team', 'AR Studio Workspace', 'Designer', ?, ?)")) {
-                ups.setString(1, demoHash);
-                ups.setLong(2, System.currentTimeMillis());
-                ups.executeUpdate();
-            }
-            try (PreparedStatement ups = conn.prepareStatement(
-                    "UPDATE users SET password_hash = ? WHERE id = 1 AND (password_hash IS NULL OR password_hash = '')")) {
-                ups.setString(1, demoHash);
-                ups.executeUpdate();
+            boolean disableDemo = "true".equalsIgnoreCase(System.getenv("ARSTUDIO_DISABLE_DEMO_USER"));
+            if (!disableDemo) {
+                String demoHash = AuthUtil.hashPassword("Demo@1234");
+                try (PreparedStatement ups = conn.prepareStatement(
+                        "INSERT OR IGNORE INTO users (id, username, display_name, role, password_hash, created_at) VALUES (1, 'arstudio-team', 'AR Studio Workspace', 'Designer', ?, ?)")) {
+                    ups.setString(1, demoHash);
+                    ups.setLong(2, System.currentTimeMillis());
+                    ups.executeUpdate();
+                }
+                try (PreparedStatement ups = conn.prepareStatement(
+                        "UPDATE users SET password_hash = ? WHERE id = 1 AND (password_hash IS NULL OR password_hash = '')")) {
+                    ups.setString(1, demoHash);
+                    ups.executeUpdate();
+                }
             }
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to initialize SQLite schema: " + e.getMessage(), e);
@@ -252,11 +266,43 @@ public class DatabaseManager implements SceneRepository {
         seedDefaultProjectAndSceneIfEmpty();
     }
 
-    private void addColumnIfMissing(Connection conn, String table, String column, String definition) {
-        try (Statement stmt = conn.createStatement()) {
-            stmt.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
-        } catch (SQLException ignored) {
-            // Column already exists
+    private void addColumnIfMissing(Connection conn, String table, String column, String definition) throws SQLException {
+        boolean exists = false;
+        try (Statement info = conn.createStatement();
+             ResultSet rs = info.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (rs.next()) {
+                if (column.equalsIgnoreCase(rs.getString("name"))) {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+        if (!exists) {
+            try (Statement stmt = conn.createStatement()) {
+                stmt.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+            }
+        }
+    }
+
+    /** Creates a consistent online backup copy of the active SQLite database or store file. */
+    public synchronized void createDatabaseBackup(Path destFile) throws BackendDatabaseException {
+        try {
+            if (destFile.getParent() != null) Files.createDirectories(destFile.getParent());
+            if (!jdbcAvailable) {
+                persistFallbackStore();
+                Path storeDest = destFile.toString().endsWith(".store")
+                        ? destFile
+                        : Path.of(destFile.toAbsolutePath() + ".store");
+                Files.copy(fallbackFile, storeDest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                return;
+            }
+            Files.deleteIfExists(destFile);
+            String escapedPath = destFile.toAbsolutePath().toString().replace("'", "''");
+            try (Connection conn = openJdbcConnection(); Statement stmt = conn.createStatement()) {
+                stmt.execute("VACUUM INTO '" + escapedPath + "'");
+            }
+        } catch (Exception e) {
+            throw new BackendDatabaseException("Failed to create database backup: " + e.getMessage(), e);
         }
     }
 

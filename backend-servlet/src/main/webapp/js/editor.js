@@ -874,8 +874,9 @@ class ARStudioEditor {
       const bytes = new Uint8Array(arrayBuf);
       let bin = '';
       for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      await fetch('/api/assets', {
+      const resAsset = await fetch('/api/assets', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           projectId: this.activeProjectId,
@@ -883,7 +884,13 @@ class ARStudioEditor {
           fileName: file.name,
           dataBase64: btoa(bin)
         })
-      }).then(() => this.loadCustomAssets()).catch(() => {});
+      });
+      if (resAsset.ok) {
+        await this.loadCustomAssets();
+      } else {
+        const errData = await resAsset.json().catch(() => ({}));
+        this.setStatus(errData.error || 'Asset upload failed validation.', 'error');
+      }
     } catch (err) {
       this.setStatus(`Import failed: ${err.message}`, 'error');
     }
@@ -1456,9 +1463,9 @@ class ARStudioEditor {
       try {
         const parsed = JSON.parse(document.getElementById('jsonTextarea').value);
         if (!Array.isArray(parsed.objects)) throw new Error('Missing objects array');
-        this.clearAllObjects(false);
         this.activeSceneName = parsed.sceneName || 'Imported Scene';
-        for (const o of parsed.objects) this.addObject(o.objectType, o, false);
+        const room = parsed.room || (parsed.roomConfigJson ? JSON.parse(parsed.roomConfigJson) : null);
+        this.restoreSnapshot({ objects: parsed.objects, room });
         this.pushUndoState();
         document.getElementById('jsonDialog').close();
         this.setStatus(`Imported ${parsed.objects.length} object(s) from JSON.`, 'success');

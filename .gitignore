@@ -38,4 +38,8 @@ replay_pid*
 # Review 2 Servlet build & runtime files
 backend-servlet/build/
 ar_studio_cloud.db*
+ar_studio_backend.db*
+backend-servlet/ar_studio_backend.db*
+ar_studio_uploads/
+backend-servlet/ar_studio_uploads/
 web-ar/node_modules/

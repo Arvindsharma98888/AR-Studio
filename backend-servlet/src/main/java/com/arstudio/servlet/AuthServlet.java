@@ -13,16 +13,21 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Servlet handling user registration, login, session verification, and logout (/api/auth).
+ * Servlet handling user registration, login (rate-limited), session verification, and logout (/api/auth).
  */
 @WebServlet(name = "AuthServlet", urlPatterns = {"/api/auth"})
 public class AuthServlet extends HttpServlet {
 
     private static final long SESSION_TTL_MS = 7L * 24 * 60 * 60 * 1000;
+    private static final int MAX_FAILED_ATTEMPTS = 10;
+    private static final long RATE_WINDOW_MS = 60_000L;
     private final SceneRepository repository;
+    private final Map<String, long[]> failedLoginAttempts = new ConcurrentHashMap<>();
 
     public AuthServlet() {
         this(DatabaseManager.getInstance());
@@ -84,20 +89,28 @@ public class AuthServlet extends HttpServlet {
                     return;
                 }
                 UserEntity created = repository.registerUser(username, displayName, hash);
-                String rawToken = issueSessionCookie(created.getId(), resp);
+                String rawToken = issueSessionCookie(created.getId(), req, resp);
                 resp.setStatus(HttpServletResponse.SC_CREATED);
                 out.write("{\"authenticated\":true,\"token\":\"" + JsonUtil.escape(rawToken) + "\",\"user\":" + JsonUtil.userToJson(created) + "}");
                 return;
             }
 
-            // login
+            // login (rate-limited per username per 60s window)
+            String rateKey = username.toLowerCase(Locale.ROOT);
+            if (isRateLimited(rateKey)) {
+                resp.setStatus(429);
+                out.write("{\"error\":\"Too many failed login attempts. Please retry after 60 seconds.\"}");
+                return;
+            }
             UserEntity user = repository.findUserByUsername(username);
             if (user == null || !AuthUtil.verifyPassword(password, user.getPasswordHash())) {
+                recordFailedAttempt(rateKey);
                 resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                 out.write("{\"error\":\"Invalid username or password\"}");
                 return;
             }
-            String rawToken = issueSessionCookie(user.getId(), resp);
+            failedLoginAttempts.remove(rateKey);
+            String rawToken = issueSessionCookie(user.getId(), req, resp);
             resp.setStatus(HttpServletResponse.SC_OK);
             out.write("{\"authenticated\":true,\"token\":\"" + JsonUtil.escape(rawToken) + "\",\"user\":" + JsonUtil.userToJson(user) + "}");
         } catch (IllegalArgumentException | BackendDatabaseException e) {
@@ -106,12 +119,35 @@ public class AuthServlet extends HttpServlet {
         }
     }
 
-    private String issueSessionCookie(long userId, HttpServletResponse resp) throws BackendDatabaseException {
+    private boolean isRateLimited(String key) {
+        long[] entry = failedLoginAttempts.get(key);
+        if (entry == null) return false;
+        if (System.currentTimeMillis() - entry[1] > RATE_WINDOW_MS) {
+            failedLoginAttempts.remove(key);
+            return false;
+        }
+        return entry[0] >= MAX_FAILED_ATTEMPTS;
+    }
+
+    private void recordFailedAttempt(String key) {
+        long now = System.currentTimeMillis();
+        failedLoginAttempts.compute(key, (k, existing) -> {
+            if (existing == null || now - existing[1] > RATE_WINDOW_MS) {
+                return new long[]{1L, now};
+            }
+            existing[0]++;
+            return existing;
+        });
+    }
+
+    private String issueSessionCookie(long userId, HttpServletRequest req, HttpServletResponse resp) throws BackendDatabaseException {
         String rawToken = AuthUtil.generateSessionToken();
         long expiresAt = System.currentTimeMillis() + SESSION_TTL_MS;
         repository.createSession(AuthUtil.sha256Hex(rawToken), userId, expiresAt);
+        boolean isHttps = "https".equalsIgnoreCase(req.getHeader("X-Forwarded-Proto"));
+        String secureFlag = isHttps ? "; Secure" : "";
         resp.addHeader("Set-Cookie",
-                ServletSupport.SESSION_COOKIE + "=" + rawToken + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800");
+                ServletSupport.SESSION_COOKIE + "=" + rawToken + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800" + secureFlag);
         return rawToken;
     }
 }
