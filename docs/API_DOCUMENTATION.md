@@ -29,16 +29,18 @@ All endpoints are served by Java `HttpServlet` implementations mapped in `WEB-IN
 
 ## 5. Version History (`/api/versions`) — `VersionServlet`
 - **`GET /api/versions?projectId={id}`** — List numbered snapshots (`versionNumber`, `label`, `createdAt`) for a project.
+- **`GET /api/versions?id={versionId}`** — Retrieve full version record including `snapshotJson` for client-side state restoration.
 - **`POST /api/versions`** — Save a labeled JSON snapshot (`projectId`, `label`, `snapshotJson`) (`201 Created`).
-- **`POST /api/versions?action=restore&id={versionId}`** — Restore a historical snapshot back into the project's active scene state (`200 OK`).
+- **`DELETE /api/versions?id={versionId}`** — Delete a saved version snapshot (`200 OK`).
 
 ## 6. Custom 3D Assets (`/api/assets`) — `AssetServlet`
 - **`GET /api/assets?projectId={id}`** — List uploaded `.glb`/`.gltf` assets associated with a project.
-- **`POST /api/assets?projectId={id}&name={filename}`** — Upload raw `.glb` or `.gltf` binary/JSON payload (max `3 MB`), validated for GLB magic header (`glTF`) or valid GLTF JSON root + path-traversal rejection. Returns stored `assetId` and `/api/assets?id={assetId}` download URL (`201 Created`).
-- **`GET /api/assets?id={assetId}`** — Serve stored 3D model bytes with proper `model/gltf-binary` or `model/gltf+json` MIME header.
-- **`DELETE /api/assets?id={assetId}`** — Delete asset metadata and stored binary file.
+- **`GET /api/assets?downloadId={assetId}`** (alias **`?id={assetId}`**) — Retrieve stored asset metadata and Base64 model payload (`dataBase64`, `fileName`, `mimeType`).
+- **`POST /api/assets`** — Upload Base64-encoded `.glb` or `.gltf` JSON payload (`{ projectId, assetName, fileName, dataBase64 }`, decoded binary max `3 MB`), validated for GLB magic header (`glTF`), strict `.gltf` JSON syntax, and path-traversal filename sanitization (`201 Created`).
+- **`DELETE /api/assets?id={assetId}`** — Delete asset metadata and stored file.
 
 ## 7. Security & Request Validation Rules
-- Request JSON body size cap: `4 MB` (`ServletSupport.java`).
-- Malformed JSON or invalid hex colors return structured `400 Bad Request` JSON (`{"error":"..."}`).
+- Request JSON body size cap: `5 MB` in `ServletSupport.java` (accommodating `3 MB` Base64-encoded binary assets); decoded asset binary cap: `3 MB`.
+- Malformed JSON, corrupt GLB/GLTF payloads, or invalid `#RRGGBB` hex colors return structured `400 Bad Request` JSON (`{"error":"..."}`).
 - CORS headers restrict cross-origin calls to loopback development origins (`localhost`, `127.0.0.1`).
+- **Authentication Scope Note:** The Review 2 server is a single-workspace collaborative prototype (`user_id = 1`); multi-user login, session tokens, and per-user authorization checks are not yet implemented.
