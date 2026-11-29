@@ -1,0 +1,328 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10001 /* AppDelegate.swift */; };
+		A10002 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10002 /* SceneDelegate.swift */; };
+		A10003 /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10003 /* HomeViewController.swift */; };
+		A10004 /* ARViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10004 /* ARViewController.swift */; };
+		A10005 /* GalleryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10005 /* GalleryViewController.swift */; };
+		A10006 /* HowARWorksViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10006 /* HowARWorksViewController.swift */; };
+		A10007 /* AboutViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10007 /* AboutViewController.swift */; };
+		A10008 /* ARObjectType.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10008 /* ARObjectType.swift */; };
+		A10009 /* ObjectGeometryFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10009 /* ObjectGeometryFactory.swift */; };
+		A10010 /* ARPlaneManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10010 /* ARPlaneManager.swift */; };
+		A10011 /* ARKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10011 /* ARKit.framework */; };
+		A10012 /* SceneKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10012 /* SceneKit.framework */; };
+		A10013 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10013 /* AVFoundation.framework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		C10001 /* ARStudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ARStudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		B10002 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		B10003 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
+		B10004 /* ARViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARViewController.swift; sourceTree = "<group>"; };
+		B10005 /* GalleryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryViewController.swift; sourceTree = "<group>"; };
+		B10006 /* HowARWorksViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HowARWorksViewController.swift; sourceTree = "<group>"; };
+		B10007 /* AboutViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutViewController.swift; sourceTree = "<group>"; };
+		B10008 /* ARObjectType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARObjectType.swift; sourceTree = "<group>"; };
+		B10009 /* ObjectGeometryFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectGeometryFactory.swift; sourceTree = "<group>"; };
+		B10010 /* ARPlaneManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARPlaneManager.swift; sourceTree = "<group>"; };
+		B10011 /* ARKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ARKit.framework; path = System/Library/Frameworks/ARKit.framework; sourceTree = SDKROOT; };
+		B10012 /* SceneKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SceneKit.framework; path = System/Library/Frameworks/SceneKit.framework; sourceTree = SDKROOT; };
+		B10013 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+		B10014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D10001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10011 /* ARKit.framework in Frameworks */,
+				A10012 /* SceneKit.framework in Frameworks */,
+				A10013 /* AVFoundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		E10001 = {
+			isa = PBXGroup;
+			children = (
+				E10002 /* ARStudio */,
+				E10008 /* Frameworks */,
+				E10009 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E10002 /* ARStudio */ = {
+			isa = PBXGroup;
+			children = (
+				E10003 /* App */,
+				E10004 /* Controllers */,
+				E10005 /* Models */,
+				E10006 /* Services */,
+			);
+			path = ARStudio;
+			sourceTree = "<group>";
+		};
+		E10003 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				B10001 /* AppDelegate.swift */,
+				B10002 /* SceneDelegate.swift */,
+				B10014 /* Info.plist */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		E10004 /* Controllers */ = {
+			isa = PBXGroup;
+			children = (
+				B10003 /* HomeViewController.swift */,
+				B10004 /* ARViewController.swift */,
+				B10005 /* GalleryViewController.swift */,
+				B10006 /* HowARWorksViewController.swift */,
+				B10007 /* AboutViewController.swift */,
+			);
+			path = Controllers;
+			sourceTree = "<group>";
+		};
+		E10005 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				B10008 /* ARObjectType.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		E10006 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				B10009 /* ObjectGeometryFactory.swift */,
+				B10010 /* ARPlaneManager.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		E10008 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				B10011 /* ARKit.framework */,
+				B10012 /* SceneKit.framework */,
+				B10013 /* AVFoundation.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		E10009 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C10001 /* ARStudio.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F10001 /* ARStudio */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = G10001 /* Build configuration list for PBXNativeTarget "ARStudio" */;
+			buildPhases = (
+				H10001 /* Sources */,
+				D10001 /* Frameworks */,
+				I10001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ARStudio;
+			productName = ARStudio;
+			productReference = C10001 /* ARStudio.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		J10001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					F10001 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = K10001 /* Build configuration list for PBXProject "ARStudio" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = E10001;
+			productRefGroup = E10009 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F10001 /* ARStudio */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		I10001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		H10001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10001 /* AppDelegate.swift in Sources */,
+				A10002 /* SceneDelegate.swift in Sources */,
+				A10003 /* HomeViewController.swift in Sources */,
+				A10004 /* ARViewController.swift in Sources */,
+				A10005 /* GalleryViewController.swift in Sources */,
+				A10006 /* HowARWorksViewController.swift in Sources */,
+				A10007 /* AboutViewController.swift in Sources */,
+				A10008 /* ARObjectType.swift in Sources */,
+				A10009 /* ObjectGeometryFactory.swift in Sources */,
+				A10010 /* ARPlaneManager.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		L10001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		L10002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_OPTIMIZATION_LEVEL = s;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		L10003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ARStudio/App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.arstudio.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		L10004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ARStudio/App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.arstudio.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		K10001 /* Build configuration list for PBXProject "ARStudio" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				L10001 /* Debug */,
+				L10002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		G10001 /* Build configuration list for PBXNativeTarget "ARStudio" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				L10003 /* Debug */,
+				L10004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+	};
+	rootObject = J10001 /* Project object */;
+}

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="https://jakarta.ee/xml/ns/jakartaee https://jakarta.ee/xml/ns/jakartaee/web-app_6_0.xsd"
+         version="6.0">
+
+    <display-name>AR Studio Servlet Backend</display-name>
+
+    <welcome-file-list>
+        <welcome-file>index.html</welcome-file>
+    </welcome-file-list>
+
+    <servlet>
+        <servlet-name>SceneServlet</servlet-name>
+        <servlet-class>com.arstudio.servlet.SceneServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>SceneServlet</servlet-name>
+        <url-pattern>/api/scenes</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>ObjectCatalogServlet</servlet-name>
+        <servlet-class>com.arstudio.servlet.ObjectCatalogServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>ObjectCatalogServlet</servlet-name>
+        <url-pattern>/api/objects</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>HealthServlet</servlet-name>
+        <servlet-class>com.arstudio.servlet.HealthServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>HealthServlet</servlet-name>
+        <url-pattern>/api/health</url-pattern>
+    </servlet-mapping>
+</web-app>

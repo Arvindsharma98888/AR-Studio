@@ -28,7 +28,8 @@ public class CustomArFragment extends ArFragment {
     @Override
     protected void onArUnavailableException(UnavailableException exception) {
         Log.e(TAG, "ARCore unavailable exception caught safely: ", exception);
-        if (getActivity() != null && !getActivity().isFinishing()) {
+        if (isAdded() && getActivity() != null && !getActivity().isFinishing()
+                && !getActivity().isDestroyed() && !isStateSaved()) {
             new AlertDialog.Builder(getActivity())
                     .setTitle("AR Session Notification")
                     .setMessage("AR tracking notice: " + exception.getLocalizedMessage())

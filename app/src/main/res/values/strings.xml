@@ -9,4 +9,6 @@
     <string name="surface_detected">Surface Detected • Tap plane to place</string>
     <string name="delete_object">Delete</string>
     <string name="reset_scene">Reset Scene</string>
+    <string name="save_scene">Save</string>
+    <string name="load_scenes">Scenes</string>
 </resources>

@@ -1,120 +1,127 @@
-# 🌟 AR Studio — Augmented Reality Application
+# AR Studio — Cross-Platform Augmented Reality & Java Servlet Suite (Review 2)
 
-[![Java](https://img.shields.io/badge/Language-Java_8%2F17-orange.svg)](https://www.oracle.com/java/)
-[![Android](https://img.shields.io/badge/Platform-Android_7.0%2B-green.svg)](https://developer.android.com/)
-[![ARCore](https://img.shields.io/badge/AR_Engine-Google_ARCore_1.45-blue.svg)](https://developers.google.com/ar)
+[![Java](https://img.shields.io/badge/Language-Java_17%2B-orange.svg)](https://www.oracle.com/java/)
+[![Servlets](https://img.shields.io/badge/Backend-Jakarta_Servlet_6.0-blue.svg)](https://jakarta.ee/)
+[![Android](https://img.shields.io/badge/Android-ARCore_%2B_SQLite-green.svg)](https://developer.android.com/)
+[![iOS](https://img.shields.io/badge/iOS-ARKit_6_%2B_SceneKit-lightgrey.svg)](https://developer.apple.com/augmented-reality/)
 [![License](https://img.shields.io/badge/License-MIT-lightgrey.svg)](LICENSE)
 
-An Augmented Reality application built using pure **Java & XML**, **Google ARCore**, and **Sceneform**. **AR Studio** detects real-world horizontal surfaces (floors, desks, tables) using Visual-Inertial Odometry (VIO) and allows users to anchor 3D objects with intuitive touch gestures.
+**AR Studio** is a modular, cross-platform Augmented Reality application featuring:
+1. **Native Android App (`app/`):** Java + Google ARCore + Sceneform + SQLite DAO persistence + multithreaded `ExecutorService`.
+2. **Java Servlet Backend & Web Console (`backend-servlet/`):** RESTful `HttpServlet` endpoints (`SceneServlet`, `ObjectCatalogServlet`, `HealthServlet`), JDBC SQLite/relational persistence, and a responsive dark-glassmorphic Web Dashboard.
+3. **Native iOS App (`ios-client/`):** Swift + Apple ARKit + SceneKit with horizontal plane tracking and multi-touch gestures.
+4. **Web-AR Viewer (`web-ar/`):** Three.js WebGL interactive previewer + Safari USDZ AR Quick Look server.
 
 ---
 
-## 📋 Academic Marking Rubric Compliance
+## Review 2 Rubric & Architecture Compliance
 
-This project has been engineered specifically to satisfy all criteria of the **Java Project Evaluation Rubric**:
+### 1. Project Structure, Database Design & Connectivity
+- **Relational Schema (1-to-Many with Cascade Delete):**
+  - `scenes (id PK, scene_name, platform, timestamp, object_count)`
+  - `placed_objects (id PK, scene_id FK -> scenes.id ON DELETE CASCADE, object_type, pos_x, pos_y, pos_z, rot_y, scale)`
+- **Android Persistence:** `AppDatabaseHelper` (thread-safe Singleton with `setForeignKeyConstraintsEnabled(true)`), `GenericDao<T, ID>`, `SceneDao`, `SceneDaoImpl` with ACID transactions (`beginTransaction()` / `setTransactionSuccessful()`), executed asynchronously via `ARThreadPoolManager`.
+- **Servlet Persistence:** `DatabaseManager` (Singleton supporting SQLite JDBC in Tomcat/Maven and atomic relational store in standalone JDK mode).
 
-| Evaluation Criteria | Marks | Implementation Details in Code |
+### 2. Java GUI / Web Marking Rubric Alignment
+| Criterion | Marks | Implementation in Repository |
 | :--- | :---: | :--- |
-| **OOP Implementation** | **10** | • **Interfaces:** `ARGeometry`, `GenericDao<T, ID>`, `SceneDao`<br>• **Inheritance & Abstraction:** `AbstractGeometry` extended by `PrimitiveGeometry` and `CompoundGeometry`<br>• **Polymorphism:** Dynamic volume and geometry calculation in `PrimitiveGeometry` vs `CompoundGeometry`<br>• **Exception Handling:** Custom hierarchy: `ARCustomException`, `DatabaseOperationException`, `SurfaceNotDetectedException` |
-| **Collections & Generics** | **6** | • **Generic DAO:** `GenericDao<T, ID>` with generic CRUD contracts<br>• **Collections:** `List<PlacedObjectRecord>`, `Map<ArObjectType, ARModelEntity>`, `ArrayList<PrimitiveGeometry>` |
-| **Multithreading & Synchronization** | **4** | • `ARThreadPoolManager`: Fixed thread pool with `ExecutorService`<br>• `synchronized` critical sections for database writes & scene updates<br>• `AtomicInteger` for active task tracking and safe UI thread dispatching via `Handler` |
-| **Database Operations (DAO)** | **7** | • `SceneDao` & `SceneDaoImpl`: Complete CRUD (`insert`, `findById`, `findAll`, `deleteById`, `count`)<br>• Transaction management with `beginTransaction()` and `setTransactionSuccessful()` |
-| **Database Connectivity (SQLite / SQL)** | **6** | • `AppDatabaseHelper`: Thread-safe Singleton `SQLiteOpenHelper`<br>• Relational schemas: `scenes` and `placed_objects` with Foreign Keys |
+| **Servlet Implementation** | **10** | `SceneServlet` (`GET`/`POST`/`DELETE /api/scenes`), `ObjectCatalogServlet` (`GET /api/objects`), `HealthServlet` (`GET /api/health`), `web.xml`, responsive `index.html` console |
+| **Code Quality & Testing** | **10** | Modular OOP packages, Javadoc comments, checked custom exceptions, `Review2TestSuite` (6/6 automated tests passing) + Android JUnit tests (`app/src/test`) |
+| **Code Quality & Execution** | **5** | Fixed Review 1 Android/iOS runtime issues, wired Save/Restore SQLite scenes into `ArActivity`, standalone `EmbeddedServletServer` execution |
+| **Teamwork & Collaboration** | **5** | Explicit 4-member ownership & integration workflow documented in [`TEAM_CONTRIBUTIONS.md`](TEAM_CONTRIBUTIONS.md) |
+| **Innovation / Extra Effort** | **2** | Unified cross-platform AR ecosystem (Android ARCore + iOS ARKit + Web-AR Three.js/USDZ + Java Servlet Cloud Scene Sync) |
 
 ---
 
-## 📱 Features
-
-- **Real-Time AR Viewfinder:** 60 FPS camera feed with dot-grid surface detection.
-- **6 Distinct 3D Objects:**
-  - `Cube` (Procedural PBR Box)
-  - `Sphere` (Specular Ruby Sphere)
-  - `Cylinder` (Emerald Cylinder)
-  - `Chair` (Compound Architectural Chair)
-  - `Table` (Modern Study Table)
-  - `Plant` (Ceramic Planter with Foliage)
-- **Multi-Touch Gestures:**
-  - One-finger drag to translate across detected plane.
-  - Two-finger pinch to scale smoothly (0.1x to 5.0x).
-  - Two-finger twist to rotate around Y-axis.
-- **Camera Crash Prevention:** Full runtime camera permission verification, pre-session ARCore availability validation, and crash-resistant Android Activity lifecycle hooks.
-- **Database Persistence:** Save placed AR scenes with timestamps and reload saved scenes.
+## Key Review 1 -> Review 2 Bug Fixes
+- **Android (`ArActivity`, `ARCoreHelper`, `CustomArFragment`, `ObjectRenderableFactory`):**
+  - Added `ArCoreApk.requestInstall()` check in `onResume()` to avoid crashes when Play Services for AR is missing/outdated.
+  - Wired `SceneDaoImpl` + `ARThreadPoolManager` directly into `ArActivity` (`Save` and `Scenes` restore/delete dialogs).
+  - Forwarded child `Node` tap events in compound models (`CHAIR`, `TABLE`, `PLANT`) to parent `TransformableNode`.
+  - Enabled SQLite `setForeignKeyConstraintsEnabled(true)` in `AppDatabaseHelper.onConfigure()`.
+  - Guarded `CustomArFragment.onArUnavailableException()` against detached/destroyed activity `BadTokenException`.
+- **iOS (`ios-client/ARStudio/Controllers/ARViewController.swift`):**
+  - Fixed camera permission vs `startARSession()` race on first launch (waits for `AVCaptureDevice.requestAccess` approval).
+  - Isolated 1-finger pan (`maximumNumberOfTouches = 1`) from simultaneous 2-finger pinch/rotate gestures.
+  - Fixed pan translation to update `simdWorldPosition` without overwriting rotation/tilt.
+  - Added `gestureRecognizer(_:shouldReceive:)` to stop taps on HUD overlays from placing objects.
+- **Web-AR (`web-ar/server.js`):**
+  - Removed stale hardcoded tunnel URL and added `/api/health` + dynamic LAN IP / `PUBLIC_URL` support.
 
 ---
 
-## 🏗️ Project Architecture
+## Repository Structure
 
 ```text
-com.arstudio
-├── ArActivity.java                 # Main AR viewfinder & gesture controller
-├── MainActivity.java               # Home dashboard with modern clean UI
-├── GalleryActivity.java            # 3D model gallery with physical dimensions
-├── HowArWorksActivity.java         # Educational screen explaining SLAM & VIO
-├── AboutActivity.java              # Technical architecture details
-├── ar/
-│   ├── CustomArFragment.java       # Configured AR scene fragment
-│   └── ObjectRenderableFactory.java# Procedural 3D model builder
-├── concurrency/
-│   └── ARThreadPoolManager.java    # ExecutorService & thread synchronization
-├── db/
-│   ├── AppDatabaseHelper.java      # SQLite connection & schema manager
-│   ├── GenericDao.java             # Generic CRUD interface (Generics & Collections)
-│   ├── SceneDao.java               # Scene DAO interface
-│   ├── SceneDaoImpl.java           # Concrete SQL database operations
-│   ├── SceneRecord.java            # Scene database model entity
-│   └── PlacedObjectRecord.java     # Placed 3D object database model entity
-├── exception/
-│   ├── ARCustomException.java      # Base custom exception
-│   ├── DatabaseOperationException.java
-│   └── SurfaceNotDetectedException.java
-├── model/
-│   ├── ArObjectType.java           # 3D object enumeration
-│   ├── PlacedObject.java           # Placed node tracking
-│   └── geometry/
-│       ├── ARGeometry.java         # Geometry interface (OOP)
-│       ├── AbstractGeometry.java   # Abstract base class (Inheritance)
-│       ├── PrimitiveGeometry.java  # Primitive shapes (Polymorphism)
-│       └── CompoundGeometry.java   # Multi-part compound models
-└── util/
-    └── ARCoreHelper.java           # Device compatibility & permission checks
+ARStudio/
+├── app/                          # Android Java + ARCore + SQLite App
+│   ├── src/main/java/com/arstudio/
+│   │   ├── ArActivity.java       # Live AR viewfinder + Save/Load SQLite scenes
+│   │   ├── MainActivity.java     # Home dashboard & ARCore readiness badge
+│   │   ├── GalleryActivity.java  # 3D model catalog
+│   │   ├── ar/                   # CustomArFragment, ObjectRenderableFactory
+│   │   ├── concurrency/          # ARThreadPoolManager (ExecutorService + AtomicInteger)
+│   │   ├── db/                   # AppDatabaseHelper, GenericDao, SceneDaoImpl
+│   │   ├── exception/            # ARCustomException hierarchy
+│   │   └── model/geometry/       # ARGeometry, AbstractGeometry, Primitive/Compound
+│   └── src/test/java/            # Android JUnit unit tests
+├── backend-servlet/              # Java Servlet Backend + Web Console + Test Suite
+│   ├── pom.xml                   # Maven WAR build (Jakarta Servlet 6.0 + SQLite JDBC)
+│   ├── run-server.ps1            # One-command standalone Servlet launcher
+│   ├── run-tests.ps1             # One-command automated Java test runner
+│   └── src/
+│       ├── main/java/com/arstudio/servlet/   # SceneServlet, ObjectCatalogServlet, HealthServlet
+│       ├── main/java/com/arstudio/backend/db/# DatabaseManager, SceneEntity, PlacedObjectEntity
+│       ├── main/webapp/                      # WEB-INF/web.xml + responsive index.html
+│       └── test/java/com/arstudio/backend/   # Review2TestSuite.java
+├── ios-client/                   # Native iOS Swift + ARKit + SceneKit app
+├── web-ar/                       # Three.js + USDZ Web-AR server
+├── TEAM_CONTRIBUTIONS.md         # 4-member responsibility & integration matrix
+└── README.md
 ```
 
 ---
 
-## 🚀 How to Build & Run
+## Requirements & How to Run
 
-### Prerequisites
-- **Android Studio** Hedgehog / Iguana / Jellyfish (or command-line Gradle)
-- **JDK 17**
-- **Android Device** with Android 7.0 (API 24) or higher and Google Play Services for AR installed.
+### 1. Java Servlet Backend & Automated Tests (Windows / macOS / Linux)
+- **Prerequisite:** JDK 17+ (`javac` and `java` on `PATH`)
+- **Run Automated Tests (6 test suites):**
+  ```powershell
+  cd backend-servlet
+  .\run-tests.ps1
+  ```
+- **Run Live Servlet Server & Web Console:**
+  ```powershell
+  cd backend-servlet
+  .\run-server.ps1
+  ```
+  Then open **http://localhost:8080** in your browser (or deploy `mvn package` WAR to Apache Tomcat 10.1+).
 
-### Option 1: Direct APK Installation (Quickest)
-An installable debug APK is pre-built and ready to install:
-```bash
-adb install app/build/outputs/apk/debug/app-debug.apk
-```
+### 2. Android App (`app/`)
+- **Prerequisites:** Android Studio + JDK 17 + Android device (API 24+) with Google Play Services for AR.
+- Build debug APK:
+  ```bash
+  ./gradlew assembleDebug
+  ```
 
-### Option 2: Build from Source
-1. Clone this repository:
-   ```bash
-   git clone https://github.com/<your-username>/AR-Studio.git
-   cd AR-Studio
-   ```
-2. Build the project using Gradle:
-   ```bash
-   ./gradlew assembleDebug
-   ```
-3. Open in **Android Studio** and click **Run** (`Shift + F10`).
+### 3. Web-AR Viewer (`web-ar/`)
+- **Prerequisite:** Node.js 18+
+  ```bash
+  cd web-ar
+  npm install
+  node server.js
+  ```
+
+### 4. iOS Native App (`ios-client/`)
+- **Prerequisite:** macOS with Xcode 15+ and an iPhone/iPad running iOS 15.0+.
+- Open `ios-client/ARStudio-iOS.xcodeproj` in Xcode and run (`Cmd + R`).
 
 ---
 
-## 🔬 How AR Works (Theory)
-1. **Simultaneous Localization and Mapping (SLAM):** Maps unknown room surroundings while estimating device position.
-2. **Visual-Inertial Odometry (VIO):** Combines 60 Hz optical camera frames with 100+ Hz IMU gyroscope & accelerometer data for millimeter 6DoF tracking.
-3. **Plane Detection:** Groups coplanar feature points satisfying $Ax + By + Cz + D = 0$.
-4. **Hit-Testing / Raycasting:** Projects a 3D ray from the 2D touch point to compute real-world coordinate intersections.
-
----
-
-## 📄 License
-This project is licensed under the MIT License.
+## Team Members
+1. **Aditya Raj** — Lead Research & AR Architecture
+2. **Abhishek Kumar** — Database Design & Java Servlets
+3. **Arvind Sharma** — Computer Vision, Automated Testing & Web-AR
+4. **Ankit Chauhan** — UI/UX Design, iOS ARKit & System Integration

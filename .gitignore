@@ -34,3 +34,8 @@ local.properties
 # Virtual machine crash logs
 hs_err_pid*
 replay_pid*
+
+# Review 2 Servlet build & runtime files
+backend-servlet/build/
+ar_studio_cloud.db*
+web-ar/node_modules/

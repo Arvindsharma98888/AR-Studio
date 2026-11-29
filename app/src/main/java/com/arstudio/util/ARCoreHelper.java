@@ -14,10 +14,12 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.google.ar.core.ArCoreApk;
+import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException;
+import com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException;
 
 /**
- * Utility helper for Google ARCore device compatibility and runtime permission checks.
- * Prevents crashes caused by unsupported hardware or missing Google Play Services for AR.
+ * Utility helper for Google ARCore device compatibility, Play Services for AR
+ * installation checks, and runtime camera permission verification.
  */
 public class ARCoreHelper {
 
@@ -25,8 +27,8 @@ public class ARCoreHelper {
     public static final int CAMERA_PERMISSION_REQUEST_CODE = 1001;
 
     /**
-     * Verifies OpenGL ES 3.0+ and ARCore compatibility before starting an AR session.
-     * Shows a user-friendly dialog if the device is unsupported, rather than crashing.
+     * Verifies Android API level, OpenGL ES 3.0+, and ARCore compatibility before starting AR.
+     * Shows a user-friendly dialog if the device is unsupported rather than crashing.
      */
     public static boolean checkIsSupportedDeviceOrFinish(final Activity activity) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
@@ -53,9 +55,7 @@ public class ARCoreHelper {
         }
 
         ArCoreApk.Availability availability = ArCoreApk.getInstance().checkAvailability(activity);
-        if (availability.isTransient()) {
-            Log.d(TAG, "ARCore availability is transient: " + availability);
-        } else if (!availability.isSupported()) {
+        if (!availability.isTransient() && !availability.isSupported()) {
             Log.e(TAG, "Device is not compatible with Google ARCore: " + availability);
             showCompatibilityDialog(activity, "ARCore Unsupported",
                     "This device does not support Google Play Services for AR (ARCore). AR features cannot run on this hardware.");
@@ -63,6 +63,34 @@ public class ARCoreHelper {
         }
 
         return true;
+    }
+
+    /**
+     * Ensures Google Play Services for AR is installed and up-to-date before AR session creation.
+     *
+     * @param activity            Host activity
+     * @param userRequestedInstall Tracks whether installation has already been requested in this lifecycle
+     * @return true if ARCore is installed and ready; false if installation was triggered or declined
+     */
+    public static boolean ensureArCoreInstalled(Activity activity, boolean userRequestedInstall) {
+        try {
+            ArCoreApk.InstallStatus installStatus =
+                    ArCoreApk.getInstance().requestInstall(activity, userRequestedInstall);
+            return installStatus == ArCoreApk.InstallStatus.INSTALLED;
+        } catch (UnavailableUserDeclinedInstallationException e) {
+            Log.w(TAG, "User declined ARCore installation", e);
+            showCompatibilityDialog(activity, "ARCore Installation Required",
+                    "Google Play Services for AR is needed to run live AR camera tracking.");
+            return false;
+        } catch (UnavailableDeviceNotCompatibleException e) {
+            Log.e(TAG, "Device incompatible with ARCore", e);
+            showCompatibilityDialog(activity, "ARCore Unsupported",
+                    "This device hardware is not compatible with Google ARCore.");
+            return false;
+        } catch (Exception e) {
+            Log.e(TAG, "Unexpected error while checking ARCore installation", e);
+            return false;
+        }
     }
 
     /**
@@ -101,6 +129,9 @@ public class ARCoreHelper {
     }
 
     private static void showCompatibilityDialog(final Activity activity, String title, String message) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
         new AlertDialog.Builder(activity)
                 .setTitle(title)
                 .setMessage(message)

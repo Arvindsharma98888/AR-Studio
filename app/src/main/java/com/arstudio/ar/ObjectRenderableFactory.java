@@ -1,8 +1,14 @@
 package com.arstudio.ar;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import com.arstudio.model.ArObjectType;
+import com.arstudio.model.geometry.ARGeometry;
+import com.arstudio.model.geometry.AbstractGeometry;
+import com.arstudio.model.geometry.CompoundGeometry;
+import com.arstudio.model.geometry.PrimitiveGeometry;
 import com.google.ar.sceneform.Node;
 import com.google.ar.sceneform.math.Vector3;
 import com.google.ar.sceneform.rendering.Color;
@@ -16,11 +22,12 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Procedural 3D Geometry Factory.
  * Generates genuine 3D meshes (Cubes, Spheres, Cylinders, Chairs, Tables, Plants)
- * without external network dependencies.
+ * without external network dependencies, and maps each object to OOP ARGeometry specs.
  */
 public class ObjectRenderableFactory {
 
     private static final String TAG = "RenderableFactory";
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     // Single shape renderables
     private ModelRenderable cubeRenderable;
@@ -42,10 +49,17 @@ public class ObjectRenderableFactory {
     private ModelRenderable plantStemRenderable;
     private ModelRenderable plantLeavesRenderable;
 
-    private boolean isReady = false;
+    private volatile boolean isReady = false;
+
+    public interface ErrorCallback {
+        void onError(Throwable error);
+    }
 
     public void initialize(Context context, Runnable onReadyCallback) {
-        // Colors
+        initialize(context, onReadyCallback, null);
+    }
+
+    public void initialize(Context context, Runnable onReadyCallback, ErrorCallback onErrorCallback) {
         Color blueColor = new Color(0.01f, 0.52f, 0.78f);       // #0284C7 Sky Blue
         Color redColor = new Color(0.88f, 0.11f, 0.28f);        // #E11D48 Ruby
         Color tealColor = new Color(0.02f, 0.59f, 0.41f);       // #059669 Emerald
@@ -85,25 +99,21 @@ public class ObjectRenderableFactory {
                 Material stemMat = stemMatFuture.get();
                 Material leafMat = leafMatFuture.get();
 
-                // 1. Cube: 0.16m x 0.16m x 0.16m, centered at y = 0.08m
                 cubeRenderable = ShapeFactory.makeCube(
                         new Vector3(0.16f, 0.16f, 0.16f),
                         new Vector3(0.0f, 0.08f, 0.0f),
                         blueMat);
 
-                // 2. Sphere: radius 0.10m, centered at y = 0.10m
                 sphereRenderable = ShapeFactory.makeSphere(
                         0.10f,
                         new Vector3(0.0f, 0.10f, 0.0f),
                         redMat);
 
-                // 3. Cylinder: radius 0.08m, height 0.20m, centered at y = 0.10m
                 cylinderRenderable = ShapeFactory.makeCylinder(
                         0.08f, 0.20f,
                         new Vector3(0.0f, 0.10f, 0.0f),
                         tealMat);
 
-                // 4. Chair Components
                 chairSeatRenderable = ShapeFactory.makeCube(
                         new Vector3(0.24f, 0.03f, 0.24f),
                         new Vector3(0.0f, 0.20f, 0.0f),
@@ -117,7 +127,6 @@ public class ObjectRenderableFactory {
                         new Vector3(0.0f, 0.10f, 0.0f),
                         woodLegMat);
 
-                // 5. Table Components
                 tableTopRenderable = ShapeFactory.makeCube(
                         new Vector3(0.44f, 0.03f, 0.32f),
                         new Vector3(0.0f, 0.26f, 0.0f),
@@ -127,7 +136,6 @@ public class ObjectRenderableFactory {
                         new Vector3(0.0f, 0.13f, 0.0f),
                         woodLegMat);
 
-                // 6. Plant Components
                 plantPotRenderable = ShapeFactory.makeCylinder(
                         0.09f, 0.14f,
                         new Vector3(0.0f, 0.07f, 0.0f),
@@ -148,11 +156,20 @@ public class ObjectRenderableFactory {
                 isReady = true;
                 Log.d(TAG, "All 3D procedural renderables successfully compiled and cached.");
                 if (onReadyCallback != null) {
-                    onReadyCallback.run();
+                    mainHandler.post(onReadyCallback);
                 }
             } catch (Exception e) {
                 Log.e(TAG, "Error compiling procedural 3D materials: ", e);
+                if (onErrorCallback != null) {
+                    mainHandler.post(() -> onErrorCallback.onError(e));
+                }
             }
+        }).exceptionally(throwable -> {
+            Log.e(TAG, "Material compilation future failed", throwable);
+            if (onErrorCallback != null) {
+                mainHandler.post(() -> onErrorCallback.onError(throwable));
+            }
+            return null;
         });
     }
 
@@ -162,6 +179,7 @@ public class ObjectRenderableFactory {
 
     /**
      * Attaches genuine 3D geometry to the given TransformableNode based on object type.
+     * For compound models, tapping any child sub-node forwards selection to the root TransformableNode.
      */
     public void populateNode(TransformableNode transformableNode, ArObjectType objectType) {
         if (!isReady) {
@@ -185,12 +203,7 @@ public class ObjectRenderableFactory {
             case CHAIR:
                 transformableNode.setRenderable(chairSeatRenderable);
 
-                // Backrest
-                Node backrest = new Node();
-                backrest.setParent(transformableNode);
-                backrest.setRenderable(chairBackRenderable);
-
-                // 4 Legs
+                createSubNode(transformableNode, chairBackRenderable, Vector3.zero());
                 createSubNode(transformableNode, chairLegRenderable, new Vector3(-0.095f, 0.0f, -0.095f));
                 createSubNode(transformableNode, chairLegRenderable, new Vector3(0.095f, 0.0f, -0.095f));
                 createSubNode(transformableNode, chairLegRenderable, new Vector3(-0.095f, 0.0f, 0.095f));
@@ -200,7 +213,6 @@ public class ObjectRenderableFactory {
             case TABLE:
                 transformableNode.setRenderable(tableTopRenderable);
 
-                // 4 Table Legs
                 createSubNode(transformableNode, tableLegRenderable, new Vector3(-0.19f, 0.0f, -0.13f));
                 createSubNode(transformableNode, tableLegRenderable, new Vector3(0.19f, 0.0f, -0.13f));
                 createSubNode(transformableNode, tableLegRenderable, new Vector3(-0.19f, 0.0f, 0.13f));
@@ -210,22 +222,65 @@ public class ObjectRenderableFactory {
             case PLANT:
                 transformableNode.setRenderable(plantPotRenderable);
 
-                // Soil
                 createSubNode(transformableNode, plantSoilRenderable, Vector3.zero());
-
-                // Stem
                 createSubNode(transformableNode, plantStemRenderable, Vector3.zero());
-
-                // Foliage canopy
                 createSubNode(transformableNode, plantLeavesRenderable, Vector3.zero());
                 break;
         }
     }
 
-    private void createSubNode(Node parent, ModelRenderable renderable, Vector3 localPosition) {
+    /**
+     * Builds the OOP ARGeometry model corresponding to the given AR object type and scale.
+     */
+    public static ARGeometry buildGeometrySpec(ArObjectType objectType, float scale) {
+        AbstractGeometry geometry;
+        switch (objectType) {
+            case CUBE:
+                geometry = new PrimitiveGeometry("3D Cube", 12, 0.16f);
+                break;
+            case SPHERE:
+                geometry = new PrimitiveGeometry("3D Sphere", 512, 0.20f);
+                break;
+            case CYLINDER:
+                geometry = new PrimitiveGeometry("3D Cylinder", 128, 0.18f);
+                break;
+            case CHAIR:
+                CompoundGeometry chair = new CompoundGeometry("Modern Chair", 280);
+                chair.addSubComponent(new PrimitiveGeometry("Seat", 12, 0.12f));
+                chair.addSubComponent(new PrimitiveGeometry("Backrest", 12, 0.11f));
+                for (int i = 0; i < 4; i++) {
+                    chair.addSubComponent(new PrimitiveGeometry("Leg " + (i + 1), 32, 0.05f));
+                }
+                geometry = chair;
+                break;
+            case TABLE:
+                CompoundGeometry table = new CompoundGeometry("Study Table", 320);
+                table.addSubComponent(new PrimitiveGeometry("Desktop", 12, 0.18f));
+                for (int i = 0; i < 4; i++) {
+                    table.addSubComponent(new PrimitiveGeometry("Post " + (i + 1), 32, 0.06f));
+                }
+                geometry = table;
+                break;
+            case PLANT:
+            default:
+                CompoundGeometry plant = new CompoundGeometry("Potted Plant", 680);
+                plant.addSubComponent(new PrimitiveGeometry("Pot", 64, 0.14f));
+                plant.addSubComponent(new PrimitiveGeometry("Soil", 32, 0.08f));
+                plant.addSubComponent(new PrimitiveGeometry("Stem", 32, 0.05f));
+                plant.addSubComponent(new PrimitiveGeometry("Canopy", 512, 0.18f));
+                geometry = plant;
+                break;
+        }
+        geometry.setScaleMultiplier(scale);
+        return geometry;
+    }
+
+    private void createSubNode(TransformableNode parent, ModelRenderable renderable, Vector3 localPosition) {
         Node child = new Node();
         child.setParent(parent);
         child.setLocalPosition(localPosition);
         child.setRenderable(renderable);
+        // Forward sub-node taps so compound parts select the parent TransformableNode cleanly.
+        child.setOnTapListener((hitTestResult, motionEvent) -> parent.select());
     }
 }

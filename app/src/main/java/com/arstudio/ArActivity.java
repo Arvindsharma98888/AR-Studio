@@ -1,11 +1,11 @@
 package com.arstudio;
 
-import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -18,27 +18,43 @@ import androidx.cardview.widget.CardView;
 import androidx.core.content.ContextCompat;
 import com.arstudio.ar.CustomArFragment;
 import com.arstudio.ar.ObjectRenderableFactory;
+import com.arstudio.concurrency.ARThreadPoolManager;
+import com.arstudio.db.AppDatabaseHelper;
+import com.arstudio.db.PlacedObjectRecord;
+import com.arstudio.db.SceneDao;
+import com.arstudio.db.SceneDaoImpl;
+import com.arstudio.db.SceneRecord;
+import com.arstudio.exception.DatabaseOperationException;
+import com.arstudio.exception.SurfaceNotDetectedException;
 import com.arstudio.model.ArObjectType;
 import com.arstudio.model.PlacedObject;
+import com.arstudio.model.geometry.ARGeometry;
 import com.arstudio.util.ARCoreHelper;
 import com.google.android.material.button.MaterialButton;
 import com.google.ar.core.Anchor;
 import com.google.ar.core.HitResult;
 import com.google.ar.core.Plane;
+import com.google.ar.core.Pose;
 import com.google.ar.core.Session;
 import com.google.ar.core.TrackingState;
 import com.google.ar.sceneform.AnchorNode;
+import com.google.ar.sceneform.math.Quaternion;
+import com.google.ar.sceneform.math.Vector3;
 import com.google.ar.sceneform.ux.BaseTransformableNode;
 import com.google.ar.sceneform.ux.SelectionVisualizer;
 import com.google.ar.sceneform.ux.TransformableNode;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * AR Camera Activity.
  * Manages live camera tracking, horizontal surface detection,
- * procedural 3D object placement, and object transform controls (move, scale, rotate, delete).
+ * procedural 3D object placement, transform controls (move, scale, rotate, delete),
+ * and asynchronous SQLite scene persistence via SceneDao and ARThreadPoolManager.
  */
 public class ArActivity extends AppCompatActivity {
 
@@ -48,6 +64,10 @@ public class ArActivity extends AppCompatActivity {
     // AR Fragment & Factory
     private CustomArFragment arFragment;
     private ObjectRenderableFactory renderableFactory;
+
+    // Database & Concurrency Layer
+    private SceneDao sceneDao;
+    private ARThreadPoolManager threadPoolManager;
 
     // Placed objects tracking
     private final List<PlacedObject> placedObjects = new ArrayList<>();
@@ -68,14 +88,18 @@ public class ArActivity extends AppCompatActivity {
     private CardView cardSelectedObject;
     private ImageView ivSelectedIcon;
     private TextView tvSelectedObjectName;
+    private TextView tvSelectedGestureHint;
     private MaterialButton btnDeleteSelected;
 
     private TextView tvPlacedCount;
+    private MaterialButton btnSaveScene;
+    private MaterialButton btnLoadScenes;
     private LinearLayout layoutObjectCarousel;
     private final List<View> carouselViews = new ArrayList<>();
 
     private boolean isSurfaceDetected = false;
     private boolean arePlanesVisible = true;
+    private boolean userRequestedInstall = false;
     private long objectIdCounter = 0;
 
     @Override
@@ -88,6 +112,10 @@ public class ArActivity extends AppCompatActivity {
         }
 
         setContentView(R.layout.activity_ar);
+
+        // Initialize SQLite DAO & Background Thread Pool
+        sceneDao = new SceneDaoImpl(AppDatabaseHelper.getInstance(this));
+        threadPoolManager = ARThreadPoolManager.getInstance();
 
         initViews();
         setupListeners();
@@ -107,9 +135,11 @@ public class ArActivity extends AppCompatActivity {
 
         // Initialize Procedural 3D Renderable Factory
         renderableFactory = new ObjectRenderableFactory();
-        renderableFactory.initialize(this, () -> {
-            Log.d(TAG, "Renderable factory initialized successfully");
-        });
+        renderableFactory.initialize(
+                this,
+                () -> Log.d(TAG, "Renderable factory initialized successfully"),
+                error -> Toast.makeText(this, "3D material initialization warning: " + error.getMessage(), Toast.LENGTH_LONG).show()
+        );
 
         setupArFragment();
     }
@@ -128,26 +158,23 @@ public class ArActivity extends AppCompatActivity {
         cardSelectedObject = findViewById(R.id.cardSelectedObject);
         ivSelectedIcon = findViewById(R.id.ivSelectedIcon);
         tvSelectedObjectName = findViewById(R.id.tvSelectedObjectName);
+        tvSelectedGestureHint = findViewById(R.id.tvSelectedGestureHint);
         btnDeleteSelected = findViewById(R.id.btnDeleteSelected);
 
         tvPlacedCount = findViewById(R.id.tvPlacedCount);
+        btnSaveScene = findViewById(R.id.btnSaveScene);
+        btnLoadScenes = findViewById(R.id.btnLoadScenes);
         layoutObjectCarousel = findViewById(R.id.layoutObjectCarousel);
     }
 
     private void setupListeners() {
         btnBack.setOnClickListener(v -> finish());
-
-        // Toggle Plane Visualization
         btnTogglePlanes.setOnClickListener(v -> togglePlaneVisualization());
-
-        // AR Help dialog
         btnHelpAr.setOnClickListener(v -> showArHelpDialog());
-
-        // Reset Scene
         btnResetScene.setOnClickListener(v -> confirmResetScene());
-
-        // Delete Selected Object
         btnDeleteSelected.setOnClickListener(v -> deleteSelectedObject());
+        btnSaveScene.setOnClickListener(v -> promptSaveScene());
+        btnLoadScenes.setOnClickListener(v -> openSavedScenesDialog());
     }
 
     private void setupCarousel() {
@@ -198,19 +225,19 @@ public class ArActivity extends AppCompatActivity {
             return;
         }
 
-        // 1. Plane Tap Listener for Object Placement
         arFragment.setOnTapArPlaneListener((hitResult, plane, motionEvent) -> {
-            if (plane.getType() != Plane.Type.HORIZONTAL_UPWARD_FACING) {
-                Toast.makeText(this, "Please tap on a horizontal surface (table, desk, floor)", Toast.LENGTH_SHORT).show();
-                return;
+            try {
+                if (plane.getType() != Plane.Type.HORIZONTAL_UPWARD_FACING) {
+                    throw new SurfaceNotDetectedException("Please tap on a horizontal surface (table, desk, floor)");
+                }
+                placeObject(hitResult);
+            } catch (SurfaceNotDetectedException e) {
+                Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
             }
-            placeObject(hitResult);
         });
 
-        // 2. Scene Update Listener for Horizontal Surface Detection
         arFragment.getArSceneView().getScene().addOnUpdateListener(frameTime -> updateSurfaceDetectionStatus());
 
-        // 3. Selection visualizer wrapper to track object selection
         SelectionVisualizer defaultVisualizer = arFragment.getTransformationSystem().getSelectionVisualizer();
         arFragment.getTransformationSystem().setSelectionVisualizer(new SelectionVisualizer() {
             @Override
@@ -232,6 +259,7 @@ public class ArActivity extends AppCompatActivity {
     }
 
     private void updateSurfaceDetectionStatus() {
+        if (arFragment == null || arFragment.getArSceneView() == null) return;
         Session session = arFragment.getArSceneView().getSession();
         if (session == null) return;
 
@@ -274,31 +302,33 @@ public class ArActivity extends AppCompatActivity {
             return;
         }
 
-        // Create Anchor & AnchorNode attached to detected plane
         Anchor anchor = hitResult.createAnchor();
+        spawnObjectOnAnchor(anchor, currentObjectType, 1.0f, 0.0f);
+    }
+
+    private void spawnObjectOnAnchor(Anchor anchor, ArObjectType type, float scale, float rotYDeg) {
         AnchorNode anchorNode = new AnchorNode(anchor);
         anchorNode.setParent(arFragment.getArSceneView().getScene());
 
-        // Create TransformableNode for one-finger drag, two-finger scale & rotate
         TransformableNode transformableNode = new TransformableNode(arFragment.getTransformationSystem());
         transformableNode.setParent(anchorNode);
 
-        // Configure smooth scale limits
         transformableNode.getScaleController().setMinScale(0.2f);
         transformableNode.getScaleController().setMaxScale(3.5f);
 
-        // Attach genuine 3D procedural geometry
-        renderableFactory.populateNode(transformableNode, currentObjectType);
+        float clampedScale = Math.max(0.2f, Math.min(3.5f, scale));
+        transformableNode.setLocalScale(new Vector3(clampedScale, clampedScale, clampedScale));
+        if (rotYDeg != 0.0f) {
+            transformableNode.setLocalRotation(Quaternion.axisAngle(new Vector3(0f, 1f, 0f), rotYDeg));
+        }
 
-        // Select the newly placed object immediately
+        renderableFactory.populateNode(transformableNode, type);
         transformableNode.select();
 
-        // Track object
-        PlacedObject placedObject = new PlacedObject(++objectIdCounter, anchorNode, transformableNode, currentObjectType);
+        PlacedObject placedObject = new PlacedObject(++objectIdCounter, anchorNode, transformableNode, type);
         placedObjects.add(placedObject);
         updatePlacedCount();
 
-        // Make tap on node re-select it
         transformableNode.setOnTapListener((hitTestResult, motionEvent) -> {
             transformableNode.select();
             handleNodeSelection(transformableNode);
@@ -322,6 +352,16 @@ public class ArActivity extends AppCompatActivity {
                 cardSelectedObject.setVisibility(View.VISIBLE);
                 tvSelectedObjectName.setText("Selected: " + matched.getObjectType().getDisplayName());
                 ivSelectedIcon.setImageResource(matched.getObjectType().getIconResId());
+
+                float scale = matched.getTransformableNode().getLocalScale().x;
+                ARGeometry geometry = ObjectRenderableFactory.buildGeometrySpec(matched.getObjectType(), scale);
+                String kind = geometry.isCompoundModel() ? "Compound" : "Primitive";
+                tvSelectedGestureHint.setText(String.format(
+                        Locale.US,
+                        "Drag • Pinch • Rotate | %s Vol: %.4f m³",
+                        kind,
+                        geometry.getPhysicalBoundingVolume()
+                ));
                 return;
             }
         }
@@ -348,6 +388,198 @@ public class ArActivity extends AppCompatActivity {
         }
     }
 
+    private void promptSaveScene() {
+        if (placedObjects.isEmpty()) {
+            Toast.makeText(this, "Place at least one 3D object before saving scene", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final EditText input = new EditText(this);
+        input.setHint("e.g. Living Room Layout");
+        input.setText("AR Scene " + (System.currentTimeMillis() % 1000));
+        input.setPadding(48, 32, 48, 24);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Save AR Scene to SQLite")
+                .setMessage("Saves " + placedObjects.size() + " object(s) via SceneDaoImpl & ARThreadPoolManager:")
+                .setView(input)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        name = "Untitled AR Scene";
+                    }
+                    saveCurrentSceneAsync(name);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void saveCurrentSceneAsync(String sceneName) {
+        final List<PlacedObjectRecord> records = new ArrayList<>();
+        for (PlacedObject po : placedObjects) {
+            Vector3 worldPos = po.getAnchorNode().getWorldPosition();
+            Vector3 localScale = po.getTransformableNode().getLocalScale();
+            Quaternion localRot = po.getTransformableNode().getLocalRotation();
+            float yawDeg = (float) Math.toDegrees(2.0 * Math.atan2(localRot.y, localRot.w));
+            records.add(new PlacedObjectRecord(
+                    -1,
+                    po.getObjectType().name(),
+                    worldPos.x,
+                    worldPos.y,
+                    worldPos.z,
+                    yawDeg,
+                    localScale.x
+            ));
+        }
+
+        final SceneRecord sceneRecord = new SceneRecord(sceneName, System.currentTimeMillis(), records.size());
+        threadPoolManager.executeInBackground(() -> {
+            try {
+                long savedId = sceneDao.saveFullScene(sceneRecord, records);
+                threadPoolManager.postToMainThread(() -> Toast.makeText(
+                        this,
+                        "Saved '" + sceneName + "' (ID #" + savedId + ") to SQLite",
+                        Toast.LENGTH_LONG
+                ).show());
+            } catch (DatabaseOperationException e) {
+                Log.e(TAG, "Failed to save AR scene", e);
+                threadPoolManager.postToMainThread(() -> Toast.makeText(
+                        this,
+                        "Database save failed: " + e.getMessage(),
+                        Toast.LENGTH_LONG
+                ).show());
+            }
+        });
+    }
+
+    private void openSavedScenesDialog() {
+        threadPoolManager.executeInBackground(() -> {
+            try {
+                List<SceneRecord> scenes = sceneDao.findAll();
+                threadPoolManager.postToMainThread(() -> showSavedScenesDialog(scenes));
+            } catch (DatabaseOperationException e) {
+                Log.e(TAG, "Failed to load saved scenes", e);
+                threadPoolManager.postToMainThread(() -> Toast.makeText(
+                        this,
+                        "Database read failed: " + e.getMessage(),
+                        Toast.LENGTH_LONG
+                ).show());
+            }
+        });
+    }
+
+    private void showSavedScenesDialog(List<SceneRecord> scenes) {
+        if (isFinishing() || isDestroyed()) return;
+        if (scenes.isEmpty()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Saved AR Scenes (SQLite)")
+                    .setMessage("No saved scenes yet. Place 3D objects on a surface and tap Save.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+
+        SimpleDateFormat sdf = new SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault());
+        String[] labels = new String[scenes.size()];
+        for (int i = 0; i < scenes.size(); i++) {
+            SceneRecord s = scenes.get(i);
+            labels[i] = s.getSceneName() + " (" + s.getObjectCount() + " objects • " + sdf.format(new Date(s.getTimestamp())) + ")";
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Saved AR Scenes (SQLite)")
+                .setItems(labels, (dialog, which) -> showSceneActionDialog(scenes.get(which)))
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showSceneActionDialog(SceneRecord scene) {
+        new AlertDialog.Builder(this)
+                .setTitle(scene.getSceneName())
+                .setMessage("Objects recorded: " + scene.getObjectCount() + "\nRestore onto the first detected horizontal plane, or delete this record.")
+                .setPositiveButton("Restore in AR", (d, w) -> restoreSceneAsync(scene))
+                .setNeutralButton("Delete", (d, w) -> deleteSceneAsync(scene))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void restoreSceneAsync(SceneRecord scene) {
+        threadPoolManager.executeInBackground(() -> {
+            try {
+                List<PlacedObjectRecord> records = sceneDao.getObjectsForScene(scene.getId());
+                threadPoolManager.postToMainThread(() -> restoreRecordsIntoLiveSession(scene, records));
+            } catch (DatabaseOperationException e) {
+                threadPoolManager.postToMainThread(() -> Toast.makeText(
+                        this, "Error loading scene objects: " + e.getMessage(), Toast.LENGTH_LONG
+                ).show());
+            }
+        });
+    }
+
+    private void restoreRecordsIntoLiveSession(SceneRecord scene, List<PlacedObjectRecord> records) {
+        if (arFragment == null || arFragment.getArSceneView() == null || arFragment.getArSceneView().getSession() == null) {
+            Toast.makeText(this, "AR session not active yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        Session session = arFragment.getArSceneView().getSession();
+        Plane targetPlane = null;
+        for (Plane plane : session.getAllTrackables(Plane.class)) {
+            if (plane.getType() == Plane.Type.HORIZONTAL_UPWARD_FACING &&
+                    plane.getTrackingState() == TrackingState.TRACKING) {
+                targetPlane = plane;
+                break;
+            }
+        }
+
+        if (targetPlane == null) {
+            Toast.makeText(this, "Scan a flat surface first before restoring '" + scene.getSceneName() + "'", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        clearAllPlacedObjects();
+        Pose basePose = targetPlane.getCenterPose();
+        int restored = 0;
+        for (int i = 0; i < records.size(); i++) {
+            PlacedObjectRecord rec = records.get(i);
+            try {
+                ArObjectType type = ArObjectType.valueOf(rec.getObjectType());
+                float offsetX = (i - (records.size() - 1) / 2.0f) * 0.28f;
+                Pose objectPose = basePose.compose(Pose.makeTranslation(offsetX, 0f, 0f));
+                Anchor anchor = targetPlane.createAnchor(objectPose);
+                spawnObjectOnAnchor(anchor, type, rec.getScale(), rec.getRotY());
+                restored++;
+            } catch (Exception e) {
+                Log.w(TAG, "Skipping object during restore: " + rec.getObjectType(), e);
+            }
+        }
+
+        Toast.makeText(this, "Restored " + restored + " object(s) from '" + scene.getSceneName() + "'", Toast.LENGTH_SHORT).show();
+    }
+
+    private void deleteSceneAsync(SceneRecord scene) {
+        threadPoolManager.executeInBackground(() -> {
+            try {
+                sceneDao.deleteById(scene.getId());
+                threadPoolManager.postToMainThread(() ->
+                        Toast.makeText(this, "Deleted scene '" + scene.getSceneName() + "'", Toast.LENGTH_SHORT).show());
+            } catch (DatabaseOperationException e) {
+                threadPoolManager.postToMainThread(() ->
+                        Toast.makeText(this, "Delete failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void clearAllPlacedObjects() {
+        for (PlacedObject po : placedObjects) {
+            po.remove();
+        }
+        placedObjects.clear();
+        selectedPlacedObject = null;
+        cardSelectedObject.setVisibility(View.GONE);
+        updatePlacedCount();
+    }
+
     private void confirmResetScene() {
         if (placedObjects.isEmpty()) {
             Toast.makeText(this, "Scene is already empty", Toast.LENGTH_SHORT).show();
@@ -358,13 +590,7 @@ public class ArActivity extends AppCompatActivity {
                 .setTitle("Reset Scene")
                 .setMessage("Remove all " + placedObjects.size() + " placed 3D objects from the AR scene?")
                 .setPositiveButton("Reset All", (dialog, which) -> {
-                    for (PlacedObject po : placedObjects) {
-                        po.remove();
-                    }
-                    placedObjects.clear();
-                    selectedPlacedObject = null;
-                    cardSelectedObject.setVisibility(View.GONE);
-                    updatePlacedCount();
+                    clearAllPlacedObjects();
                     Toast.makeText(this, "Scene cleared", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
@@ -393,10 +619,8 @@ public class ArActivity extends AppCompatActivity {
                         + "1. Scan Surface: Move your phone slowly over a flat surface (desk, floor, table) under good lighting.\n\n"
                         + "2. Plane Grid: When dots appear, horizontal surface detection is active.\n\n"
                         + "3. Place Object: Select any 3D asset from the bottom carousel and tap the dots to place it.\n\n"
-                        + "4. Move: Drag an object with 1 finger to reposition it along the surface.\n\n"
-                        + "5. Resize: Pinch in or out with 2 fingers to scale the object.\n\n"
-                        + "6. Rotate: Twist with 2 fingers to rotate the object.\n\n"
-                        + "7. Delete: Tap an object to show the delete button, or use Reset Scene in the top bar.")
+                        + "4. Move / Resize / Rotate: 1-finger drag, 2-finger pinch, 2-finger twist.\n\n"
+                        + "5. Save / Load Scenes: Persist your placed layout in SQLite via Save & Scenes.")
                 .setPositiveButton("Got It", null)
                 .show();
     }
@@ -406,6 +630,13 @@ public class ArActivity extends AppCompatActivity {
         super.onResume();
         if (!ARCoreHelper.hasCameraPermission(this)) {
             ARCoreHelper.requestCameraPermission(this);
+            return;
+        }
+        if (!userRequestedInstall) {
+            boolean ready = ARCoreHelper.ensureArCoreInstalled(this, true);
+            if (!ready) {
+                userRequestedInstall = true;
+            }
         }
     }
 
@@ -433,9 +664,6 @@ public class ArActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        for (PlacedObject po : placedObjects) {
-            po.remove();
-        }
-        placedObjects.clear();
+        clearAllPlacedObjects();
     }
 }

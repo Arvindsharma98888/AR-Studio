@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AR Studio • Java Servlet &amp; Scene DB Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-glass: rgba(30, 41, 59, 0.78);
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --emerald: #10b981;
+      --amber: #fbbf24;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+    body {
+      background: radial-gradient(circle at top right, #1e293b 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .container { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    header {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      background: var(--surface-glass); border: 1px solid var(--border); border-radius: 18px;
+      padding: 18px 22px; backdrop-filter: blur(12px);
+    }
+    .title h1 { font-size: 1.45rem; font-weight: 700; }
+    .title p { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
+    .status-pill {
+      padding: 7px 14px; border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+      background: rgba(16, 185, 129, 0.16); color: var(--emerald); border: 1px solid rgba(16, 185, 129, 0.45);
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; }
+    .card {
+      background: var(--surface-glass); border: 1px solid var(--border); border-radius: 16px;
+      padding: 18px; display: flex; flex-direction: column; gap: 14px;
+    }
+    .card h2 { font-size: 1.05rem; color: var(--cyan); display: flex; align-items: center; justify-content: space-between; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 600px) { .form-row { grid-template-columns: 1fr; } }
+    input, select {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: #0b1220; color: var(--text); font-size: 0.9rem;
+    }
+    button {
+      border: none; border-radius: 10px; padding: 10px 16px; font-weight: 600; cursor: pointer;
+      transition: opacity 0.15s ease; font-size: 0.9rem;
+    }
+    button:hover { opacity: 0.9; }
+    .btn-primary { background: var(--cyan); color: #082f49; }
+    .btn-danger { background: rgba(239, 68, 68, 0.18); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.45); padding: 6px 10px; font-size: 0.8rem; }
+    .list { display: flex; flex-direction: column; gap: 10px; }
+    .item {
+      background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .item-meta { font-size: 0.8rem; color: var(--muted); margin-top: 3px; }
+    .badge {
+      font-size: 0.75rem; padding: 3px 8px; border-radius: 6px; font-weight: 600;
+      background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 8px 0 16px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title">
+        <h1>AR Studio • Java Servlet Scene Console</h1>
+        <p>Review 2 Servlet Architecture (SceneServlet • ObjectCatalogServlet • HealthServlet)</p>
+      </div>
+      <div id="healthPill" class="status-pill">Connecting to Servlet…</div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2><span>Create &amp; Persist AR Scene</span><span class="badge">POST /api/scenes</span></h2>
+        <div class="form-row">
+          <input id="sceneName" type="text" placeholder="Scene Name (e.g. Study Desk AR)" />
+          <select id="platform">
+            <option value="Android">Android (ARCore)</option>
+            <option value="iOS">iOS (ARKit)</option>
+            <option value="Web-AR">Web-AR (Three.js)</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <select id="objectType">
+            <option value="CUBE">3D Cube (0.16m)</option>
+            <option value="SPHERE">3D Sphere (r=0.10m)</option>
+            <option value="CYLINDER">3D Cylinder</option>
+            <option value="CHAIR">Modern Chair (Compound)</option>
+            <option value="TABLE">Study Table (Compound)</option>
+            <option value="PLANT">Potted Plant (Compound)</option>
+          </select>
+          <input id="scaleInput" type="number" step="0.1" min="0.2" max="3.5" value="1.0" placeholder="Scale (0.2 - 3.5)" />
+        </div>
+        <button class="btn-primary" onclick="createScene()">Save Scene to Database</button>
+      </section>
+
+      <section class="card">
+        <h2><span>OOP Geometry Catalog</span><span class="badge">GET /api/objects</span></h2>
+        <div id="catalogList" class="list"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2><span>Persisted AR Scenes (Relational Store)</span><span class="badge">GET / DELETE /api/scenes</span></h2>
+      <div id="scenesList" class="list"></div>
+    </section>
+
+    <footer>AR Studio Team — Aditya Raj • Abhishek Kumar • Arvind Sharma • Ankit Chauhan</footer>
+  </div>
+
+  <script>
+    async function loadHealth() {
+      try {
+        const res = await fetch('/api/health');
+        const data = await res.json();
+        document.getElementById('healthPill').textContent =
+          `${data.status.toUpperCase()} • ${data.storageEngine} (${data.savedScenes} scenes)`;
+      } catch (e) {
+        document.getElementById('healthPill').textContent = 'Servlet Offline';
+      }
+    }
+
+    async function loadCatalog() {
+      const res = await fetch('/api/objects');
+      const data = await res.json();
+      const el = document.getElementById('catalogList');
+      el.innerHTML = data.objects.map(o => `
+        <div class="item">
+          <div>
+            <strong>${o.name}</strong> <span class="badge">${o.compound ? 'Compound' : 'Primitive'}</span>
+            <div class="item-meta">${o.triangles} tris • Bounding Vol: ${o.boundingVolumeM3} m³</div>
+          </div>
+          <span class="badge">${o.type}</span>
+        </div>
+      `).join('');
+    }
+
+    async function loadScenes() {
+      const res = await fetch('/api/scenes');
+      const data = await res.json();
+      const el = document.getElementById('scenesList');
+      if (!data.scenes.length) {
+        el.innerHTML = '<div class="item"><span>No saved scenes yet. Create one above!</span></div>';
+        return;
+      }
+      el.innerHTML = data.scenes.map(s => `
+        <div class="item">
+          <div>
+            <strong>#${s.id} • ${s.sceneName}</strong> <span class="badge">${s.platform}</span>
+            <div class="item-meta">${s.objectCount} placed 3D object(s) • ${new Date(s.timestamp).toLocaleString()}</div>
+          </div>
+          <button class="btn-danger" onclick="deleteScene(${s.id})">Delete</button>
+        </div>
+      `).join('');
+    }
+
+    async function createScene() {
+      const sceneName = document.getElementById('sceneName').value.trim();
+      const platform = document.getElementById('platform').value;
+      const objectType = document.getElementById('objectType').value;
+      const scale = parseFloat(document.getElementById('scaleInput').value || '1.0');
+      if (!sceneName) { alert('Please enter a scene name'); return; }
+      await fetch('/api/scenes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sceneName,
+          platform,
+          objects: [{ objectType, posX: 0.0, posY: 0.0, posZ: -0.6, rotY: 0.0, scale }]
+        })
+      });
+      document.getElementById('sceneName').value = '';
+      await Promise.all([loadScenes(), loadHealth()]);
+    }
+
+    async function deleteScene(id) {
+      await fetch(`/api/scenes?id=${id}`, { method: 'DELETE' });
+      await Promise.all([loadScenes(), loadHealth()]);
+    }
+
+    Promise.all([loadHealth(), loadCatalog(), loadScenes()]);
+  </script>
+</body>
+</html>

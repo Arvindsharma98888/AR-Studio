@@ -50,6 +50,13 @@ public class AppDatabaseHelper extends SQLiteOpenHelper {
     }
 
     @Override
+    public void onConfigure(SQLiteDatabase db) {
+        super.onConfigure(db);
+        // SQLite disables foreign key constraints by default; enable so ON DELETE CASCADE works.
+        db.setForeignKeyConstraintsEnabled(true);
+    }
+
+    @Override
     public void onCreate(SQLiteDatabase db) {
         String createScenesTable = "CREATE TABLE " + TABLE_SCENES + " (" +
                 COLUMN_SCENE_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +

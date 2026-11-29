@@ -46,4 +46,7 @@ dependencies {
 
     // Sceneform (Maintained)
     implementation 'com.gorisse.thomas.sceneform:sceneform:1.23.0'
+
+    // Unit Testing (Code Quality & Testing Rubric)
+    testImplementation 'junit:junit:4.13.2'
 }
