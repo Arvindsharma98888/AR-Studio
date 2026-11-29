@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 
 /**
- * Manages genuine WebXR immersive-ar session, hit-test surface detection,
- * spatial reticle placement, and clean session teardown.
- * Never fakes spatial AR when WebXR is unavailable.
+ * WebXR immersive-ar controller with real hit-testing, reticle surface tracking,
+ * multi-object placement, in-AR rotation/scale manipulation, and clean teardown.
  */
 export class WebXRARController {
   constructor({ renderer, scene, camera, onStatus, onPlaceAtMatrix, onSessionEnd, onUnavailable }) {
@@ -18,6 +17,12 @@ export class WebXRARController {
     this.xrSession = null;
     this.hitTestSource = null;
     this.hitTestSourceRequested = false;
+    this.xrController = null;
+    this.onXrSelectBound = () => {
+      if (this.reticle.visible) {
+        this.onPlaceAtMatrix(this.reticle.matrix);
+      }
+    };
 
     this.reticle = new THREE.Mesh(
       new THREE.RingGeometry(0.08, 0.11, 32).rotateX(-Math.PI / 2),
@@ -46,7 +51,7 @@ export class WebXRARController {
     if (!('xr' in navigator)) {
       return {
         supported: false,
-        reason: 'WebXR API is not exposed by this desktop browser. Use Android Chrome with Google Play Services for AR over HTTPS/localhost.',
+        reason: 'WebXR API is unavailable in this desktop browser. Open on an ARCore-capable Android Chrome browser over HTTPS or localhost.',
         hasCameraDevice
       };
     }
@@ -55,7 +60,7 @@ export class WebXRARController {
       return {
         supported,
         reason: supported
-          ? 'WebXR immersive-ar supported.'
+          ? 'WebXR immersive-ar is supported.'
           : 'This device/browser does not support immersive-ar sessions (ARCore/WebXR hardware unavailable).',
         hasCameraDevice
       };
@@ -65,30 +70,31 @@ export class WebXRARController {
   }
 
   async enterAR(overlayElement) {
+    this.onStatus('Checking camera and WebXR AR availability...', 'info');
     const check = await this.checkAvailability();
     if (!check.supported) {
       this.onUnavailable(check);
       return false;
     }
 
-    // Explicit camera permission check where Permissions API exposes it
     if (navigator.permissions?.query) {
       try {
         const perm = await navigator.permissions.query({ name: 'camera' });
         if (perm.state === 'denied') {
           this.onUnavailable({
             supported: false,
-            reason: 'Camera permission is denied in browser settings. Enable camera access to enter AR.',
+            reason: 'Camera permission was denied. Enable Camera access in site settings to run spatial AR.',
             hasCameraDevice: check.hasCameraDevice
           });
           return false;
         }
       } catch {
-        // Browsers like Safari/some Chrome builds throw for 'camera' permission query
+        // Ignored on browsers where 'camera' is unsupported in Permissions API
       }
     }
 
     try {
+      this.onStatus('Requesting WebXR immersive-ar session...', 'info');
       const sessionInit = {
         requiredFeatures: ['hit-test'],
         optionalFeatures: ['dom-overlay'],
@@ -103,16 +109,14 @@ export class WebXRARController {
       this.renderer.xr.setReferenceSpaceType('local');
       await this.renderer.xr.setSession(session);
 
-      const controller = this.renderer.xr.getController(0);
-      controller.addEventListener('select', () => {
-        if (this.reticle.visible) {
-          this.onPlaceAtMatrix(this.reticle.matrix);
-        }
-      });
-      this.scene.add(controller);
+      if (!this.xrController) {
+        this.xrController = this.renderer.xr.getController(0);
+        this.xrController.addEventListener('select', this.onXrSelectBound);
+        this.scene.add(this.xrController);
+      }
 
-      session.addEventListener('end', () => this.cleanupSession());
-      this.onStatus('AR session active — scan a flat surface to aim reticle, then tap to place.', 'info');
+      session.addEventListener('end', () => this.cleanupSession(), { once: true });
+      this.onStatus('AR active — point camera at floor/desk until cyan reticle appears, then tap to place.', 'success');
       return true;
     } catch (err) {
       this.onUnavailable({
@@ -129,9 +133,9 @@ export class WebXRARController {
     const referenceSpace = this.renderer.xr.getReferenceSpace();
     if (!this.hitTestSourceRequested) {
       this.xrSession.requestReferenceSpace('viewer').then((viewerSpace) => {
-        this.xrSession.requestHitTestSource({ space: viewerSpace }).then((source) => {
-          this.hitTestSource = source;
-        });
+        return this.xrSession.requestHitTestSource({ space: viewerSpace });
+      }).then((source) => {
+        this.hitTestSource = source;
       }).catch(() => {});
       this.hitTestSourceRequested = true;
     }

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
-  <title>AR Studio • 3D Scene Editor &amp; Java Servlet Platform</title>
+  <title>AR Studio • 3D Design, Interior Planner &amp; WebXR AR</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2322d3ee'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-weight='bold' font-size='14' fill='%23090d14'%3EAR%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/css/studio.css" />
   <script type="importmap">
@@ -23,23 +23,36 @@
         <div class="brand-mark">AR</div>
         <div class="project-meta">
           <h1>AR Studio 3D Editor</h1>
-          <span id="activeProjectLabel">Untitled Scene</span>
+          <span id="activeProjectLabel">Project #1 • Untitled Scene</span>
         </div>
       </div>
 
       <div class="toolbar-group">
-        <button id="btnNewScene" type="button" title="Start New Empty Scene">New Scene</button>
+        <button id="btnDashboard" type="button" title="Open Projects Dashboard">Projects</button>
+        <button id="btnNewScene" type="button" title="New Scene">New</button>
         <button id="btnUndo" type="button" title="Undo (Ctrl+Z)" disabled>Undo</button>
-        <button id="btnRedo" type="button" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
+        <button id="btnRedo" type="button" title="Redo (Ctrl+Y)" disabled>Redo</button>
         <span class="toolbar-divider"></span>
-        <button id="btnModeTranslate" type="button" class="active-tool" data-gizmo-mode="translate" title="Move (W)">Move (W)</button>
-        <button id="btnModeRotate" type="button" data-gizmo-mode="rotate" title="Rotate (E)">Rotate (E)</button>
-        <button id="btnModeScale" type="button" data-gizmo-mode="scale" title="Scale (R)">Scale (R)</button>
-        <button id="btnFocusObj" type="button" title="Focus Selected (F)">Focus (F)</button>
+        <button id="btnModeTranslate" type="button" class="active-tool" data-gizmo-mode="translate" title="Move (W)">Move</button>
+        <button id="btnModeRotate" type="button" data-gizmo-mode="rotate" title="Rotate (E)">Rotate</button>
+        <button id="btnModeScale" type="button" data-gizmo-mode="scale" title="Scale (R)">Scale</button>
+        <button id="btnSnapToggle" type="button" title="Toggle 0.25m Grid Snap">Snap</button>
+        <button id="btnMeasureToggle" type="button" title="Distance Measurement Tool">Measure</button>
+        <button id="btnFocusObj" type="button" title="Focus Selected (F)">Focus</button>
+        <select id="cameraPresetSelect" class="toolbar-select" aria-label="Camera View Preset">
+          <option value="perspective">Perspective</option>
+          <option value="orthographic">Orthographic</option>
+          <option value="front">Front View</option>
+          <option value="back">Back View</option>
+          <option value="top">Top View</option>
+          <option value="side">Side View</option>
+        </select>
         <span class="toolbar-divider"></span>
-        <button id="btnSaveScene" type="button" class="btn-emerald">Save Scene</button>
-        <button id="btnLoadScene" type="button" class="btn-primary">Load Scene</button>
-        <button id="btnJsonIo" type="button">JSON</button>
+        <button id="btnImportGltf" type="button" title="Import .glb/.gltf 3D Model">Import 3D</button>
+        <input id="gltfFileInput" type="file" accept=".glb,.gltf" style="display:none;" />
+        <button id="btnExportGlb" type="button" title="Export Scene as .glb">Export GLB</button>
+        <button id="btnSaveScene" type="button" class="btn-emerald" title="Save Scene (Ctrl+S)">Save</button>
+        <button id="btnLoadScene" type="button" class="btn-primary">Load</button>
         <button id="btnEnterAr" type="button" class="btn-amber">AR Mode</button>
       </div>
     </header>
@@ -51,12 +64,15 @@
         <section class="panel-section">
           <div class="section-header">
             <h2>Object Library</h2>
-            <span class="pill-count">7 Models</span>
+            <span id="catalogCountBadge" class="pill-count">16 Models</span>
           </div>
+          <input id="catalogSearch" type="text" placeholder="Search furniture, primitives..." aria-label="Search object catalog" />
           <div class="category-tabs">
             <button type="button" class="cat-tab active-tool" data-cat="all">All</button>
-            <button type="button" class="cat-tab" data-cat="primitive">Primitives</button>
-            <button type="button" class="cat-tab" data-cat="compound">Grouped</button>
+            <button type="button" class="cat-tab" data-cat="Primitives">Prim</button>
+            <button type="button" class="cat-tab" data-cat="Furniture">Furn</button>
+            <button type="button" class="cat-tab" data-cat="Interior">Room</button>
+            <button type="button" class="cat-tab" data-cat="Decorations">Decor</button>
           </div>
           <div id="objectLibraryGrid" class="object-library-grid"></div>
         </section>
@@ -65,6 +81,12 @@
           <div class="section-header">
             <h2>Scene Hierarchy</h2>
             <span id="hierarchyCount" class="pill-count">0</span>
+          </div>
+          <div class="toolbar-group">
+            <button id="btnGroupSelected" type="button" title="Group Multi-Selected Objects">Group</button>
+            <button id="btnUngroupSelected" type="button" title="Ungroup Selected Group">Ungroup</button>
+            <button id="btnAlignFloor" type="button" title="Snap Selected to Y=0 Floor">Floor Y=0</button>
+            <button id="btnAlignCenter" type="button" title="Center X=0">Center X</button>
           </div>
           <div id="hierarchyList" class="hierarchy-list"></div>
           <button id="btnClearScene" type="button" class="btn-danger" style="justify-content:center; margin-top:auto;">
@@ -77,34 +99,66 @@
       <section id="viewportStage" class="viewport-stage" aria-label="3D Viewport">
         <canvas id="viewportCanvas"></canvas>
         <div class="viewport-overlay-top">
-          <span class="viewport-badge">Orbit: Drag • Zoom: Scroll • Pan: Right-Drag</span>
-          <span class="viewport-badge">Selected: <strong id="selectedHud">None</strong></span>
+          <span class="viewport-badge">
+            <span>Selected: <strong id="selectedHud">None</strong></span>
+            <span>|</span>
+            <label for="unitSelect">Units:</label>
+            <select id="unitSelect" class="toolbar-select" style="padding:2px 6px;">
+              <option value="m">m</option>
+              <option value="cm">cm</option>
+              <option value="mm">mm</option>
+            </select>
+          </span>
+          <span class="viewport-badge" id="measureReadout">Measure: Click Measure tool</span>
         </div>
-        <div class="viewport-shortcuts">
-          Shortcuts: <strong>W</strong> Move • <strong>E</strong> Rotate • <strong>R</strong> Scale • <strong>F</strong> Focus • <strong>Del</strong> Delete • <strong>Ctrl+Z</strong> Undo
+
+        <div class="viewport-overlay-bottom">
+          <div class="viewport-shortcuts">
+            <strong>W</strong> Move • <strong>E</strong> Rot • <strong>R</strong> Scale • <strong>F</strong> Focus • <strong>Ctrl+Click</strong> Multi-Select • <strong>Ctrl+D</strong> Dup • <strong>Ctrl+S</strong> Save
+          </div>
+          <div class="viewport-env-bar">
+            <button id="btnToggleGrid" type="button" class="active-tool">Grid</button>
+            <button id="btnToggleAxes" type="button" class="active-tool">Axes</button>
+            <button id="btnToggleShadows" type="button" class="active-tool">Shadows</button>
+            <button id="btnTogglePointLight" type="button">Point Light</button>
+          </div>
         </div>
       </section>
 
-      <!-- RIGHT SIDEBAR: Transform & Material Inspector -->
-      <aside id="rightSidebar" class="sidebar sidebar-right" aria-label="Object Properties Inspector">
+      <!-- RIGHT SIDEBAR: Tabbed Inspector / Room Planner / Productivity & AI -->
+      <aside id="rightSidebar" class="sidebar sidebar-right" aria-label="Inspector, Room Planner and Productivity">
         <section class="panel-section">
+          <div class="inspector-tabs">
+            <button type="button" class="insp-tab active-tool" data-insp-tab="object">Object</button>
+            <button type="button" class="insp-tab" data-insp-tab="room">Room</button>
+            <button type="button" class="insp-tab" data-insp-tab="tools">Tools &amp; AI</button>
+          </div>
+        </section>
+
+        <!-- TAB 1: OBJECT INSPECTOR -->
+        <section class="panel-section insp-pane active" id="paneObject">
           <div class="section-header">
-            <h2>Transform Inspector</h2>
+            <h2>Transform &amp; Material</h2>
             <span id="inspType" class="pill-count">None</span>
           </div>
 
           <div id="inspectorEmpty" class="empty-inspector">
-            Click a 3D object in the viewport or select an item from the Scene Hierarchy to inspect and transform it.
+            Click a 3D object or Hierarchy row to edit transforms, dimensions, and PBR materials. Hold <strong>Ctrl</strong> to multi-select.
           </div>
 
-          <div id="inspectorForm" style="display:none; flex-direction:column; gap:11px;">
+          <div id="inspectorForm" style="display:none; flex-direction:column; gap:9px;">
             <div class="field-group">
               <label class="field-label" for="inspName">Object Name</label>
               <input id="inspName" type="text" />
             </div>
 
+            <div class="dims-box">
+              <span>W × H × D:</span>
+              <strong id="inspDimensions">0.00 × 0.00 × 0.00 m</strong>
+            </div>
+
             <div class="field-group">
-              <span class="field-label">Position (meters)</span>
+              <span class="field-label">Position (<span class="unit-label">m</span>)</span>
               <div class="xyz-grid">
                 <div class="xyz-cell"><span class="axis-x">X</span><input id="posX" type="number" step="0.05" /></div>
                 <div class="xyz-cell"><span class="axis-y">Y</span><input id="posY" type="number" step="0.05" /></div>
@@ -113,7 +167,7 @@
             </div>
 
             <div class="field-group">
-              <span class="field-label">Rotation (degrees)</span>
+              <span class="field-label">Rotation (deg)</span>
               <div class="xyz-grid">
                 <div class="xyz-cell"><span class="axis-x">X</span><input id="rotX" type="number" step="5" /></div>
                 <div class="xyz-cell"><span class="axis-y">Y</span><input id="rotY" type="number" step="5" /></div>
@@ -131,11 +185,40 @@
             </div>
 
             <div class="field-group">
-              <label class="field-label" for="inspColor">Material Color</label>
+              <label class="field-label" for="inspPreset">Material Preset</label>
+              <select id="inspPreset">
+                <option value="custom">Custom</option>
+                <option value="wood">Natural Wood</option>
+                <option value="dark_wood">Dark Wood</option>
+                <option value="oak">Natural Oak</option>
+                <option value="walnut">Walnut</option>
+                <option value="metal">Brushed Metal</option>
+                <option value="glass">Clear Glass</option>
+                <option value="plastic">Matte Plastic</option>
+                <option value="concrete">Concrete</option>
+                <option value="fabric">Woven Fabric</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="inspColor">Base Color</label>
               <div class="color-row">
                 <input id="inspColor" type="color" value="#22d3ee" />
                 <input id="inspColorHex" type="text" value="#22d3ee" aria-label="Hex color value" />
               </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="inspRoughness"><span>Roughness</span><span id="roughVal">0.35</span></label>
+              <input id="inspRoughness" type="range" min="0" max="1" step="0.05" value="0.35" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="inspMetalness"><span>Metalness</span><span id="metalVal">0.12</span></label>
+              <input id="inspMetalness" type="range" min="0" max="1" step="0.05" value="0.12" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="inspOpacity"><span>Opacity</span><span id="opacityVal">1.00</span></label>
+              <input id="inspOpacity" type="range" min="0.15" max="1" step="0.05" value="1.0" />
             </div>
 
             <div class="inspector-actions">
@@ -147,13 +230,76 @@
             </button>
           </div>
         </section>
+
+        <!-- TAB 2: ROOM PLANNER & TEMPLATES -->
+        <section class="panel-section insp-pane" id="paneRoom">
+          <div class="section-header">
+            <h2>Furniture Room Planner</h2>
+            <button id="btnToggleRoom" type="button">Enable Room</button>
+          </div>
+          <div class="xyz-grid">
+            <div class="xyz-cell"><span class="axis-x">Width (m)</span><input id="roomWidth" type="number" step="0.5" min="2" max="20" value="6" /></div>
+            <div class="xyz-cell"><span class="axis-z">Length (m)</span><input id="roomLength" type="number" step="0.5" min="2" max="20" value="5" /></div>
+            <div class="xyz-cell"><span class="axis-y">Height (m)</span><input id="roomHeight" type="number" step="0.2" min="2" max="8" value="3" /></div>
+          </div>
+          <div class="inspector-actions">
+            <div class="field-group">
+              <label class="field-label" for="roomWallColor">Wall Color</label>
+              <input id="roomWallColor" type="color" value="#1e293b" style="width:100%;" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="roomFloorColor">Floor Color</label>
+              <input id="roomFloorColor" type="color" value="#334155" style="width:100%;" />
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="templateSelect">Scene Templates</label>
+            <select id="templateSelect">
+              <option value="empty">Empty Room</option>
+              <option value="bedroom">Bedroom Suite</option>
+              <option value="living_room">Living Room</option>
+              <option value="office">Home Office</option>
+              <option value="kitchen">Dining &amp; Kitchen</option>
+            </select>
+          </div>
+          <button id="btnApplyTemplate" type="button" class="btn-primary" style="justify-content:center;">Apply Room Template</button>
+          <div class="inspector-actions">
+            <button id="btnAddDoor" type="button">+ Door</button>
+            <button id="btnAddWindow" type="button">+ Window</button>
+          </div>
+        </section>
+
+        <!-- TAB 3: PRODUCTIVITY, EXPORT & OFFLINE AI ASSISTANT -->
+        <section class="panel-section insp-pane" id="paneTools">
+          <div class="section-header">
+            <h2>Productivity &amp; Export</h2>
+          </div>
+          <div class="inspector-actions">
+            <button id="btnAutoSaveToggle" type="button">Auto-Save: Off</button>
+            <button id="btnVersions" type="button">Version History</button>
+            <button id="btnScreenshotPng" type="button">Screenshot PNG</button>
+            <button id="btnExportGltf" type="button">Export GLTF</button>
+            <button id="btnJsonIo" type="button">JSON Export/Import</button>
+            <button id="btnShowLighting" type="button" onclick="document.getElementById('envDialog').showModal()">Environment</button>
+          </div>
+
+          <div class="section-header" style="margin-top:6px;">
+            <h2>AI Design Assistant (Offline)</h2>
+            <button id="btnRunAssistant" type="button" class="btn-primary">Analyze Room</button>
+          </div>
+          <div id="assistantOutput" class="dialog-list" style="max-height:240px;">
+            <div class="tip-card">
+              <span>Click <strong>Analyze Room</strong> for spacing, furniture pairing, and material recommendations.</span>
+            </div>
+          </div>
+        </section>
       </aside>
     </main>
 
     <!-- MOBILE DRAWER SWITCHER -->
     <nav class="mobile-nav" aria-label="Mobile Workspace Views">
       <button type="button" class="active-tool" data-mobile-view="viewport">3D Viewport</button>
-      <button type="button" data-mobile-view="library">Library &amp; Tree</button>
+      <button type="button" data-mobile-view="library">Library</button>
       <button type="button" data-mobile-view="inspector">Inspector</button>
     </nav>
 
@@ -170,9 +316,49 @@
 
   <!-- WEBXR AR DOM OVERLAY -->
   <div id="arOverlayBar" class="ar-overlay-bar">
-    <span>WebXR AR Active • Aim reticle on surface &amp; tap</span>
+    <span>WebXR AR • Tap surface reticle</span>
+    <button id="btnArRotate" type="button">Rot +15°</button>
+    <button id="btnArScaleUp" type="button">Scale +</button>
+    <button id="btnArScaleDown" type="button">Scale -</button>
     <button id="btnExitAr" type="button" class="btn-danger">Exit AR</button>
   </div>
+
+  <!-- PROJECTS DASHBOARD DIALOG -->
+  <dialog id="dashboardDialog" aria-labelledby="dashTitle">
+    <div class="dialog-header">
+      <h1 id="dashTitle">AR-Studio Projects Dashboard</h1>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </div>
+    <div class="toolbar-group">
+      <input id="dashSearch" type="text" placeholder="Search projects..." style="flex:1; min-width:140px;" />
+      <select id="dashSort" class="toolbar-select">
+        <option value="updated">Sort: Last Modified</option>
+        <option value="name">Sort: Name</option>
+      </select>
+      <button id="btnNewProjectDash" type="button" class="btn-emerald">+ New Project</button>
+    </div>
+    <div id="dashboardGrid" class="dashboard-grid"></div>
+  </dialog>
+
+  <!-- CREATE PROJECT DIALOG -->
+  <dialog id="newProjectDialog" aria-labelledby="newProjTitle">
+    <div class="dialog-header">
+      <h1 id="newProjTitle">Create New Project</h1>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="newProjName">Project Name</label>
+      <input id="newProjName" type="text" placeholder="e.g. Modern Apartment Layout" autofocus />
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="newProjDesc">Description</label>
+      <input id="newProjDesc" type="text" placeholder="Optional interior notes" />
+    </div>
+    <div class="dialog-footer">
+      <form method="dialog"><button type="submit">Cancel</button></form>
+      <button id="btnConfirmNewProject" type="button" class="btn-emerald">Create &amp; Open</button>
+    </div>
+  </dialog>
 
   <!-- SAVE / UPDATE SCENE DIALOG -->
   <dialog id="saveSceneDialog" aria-labelledby="saveDialogTitle">
@@ -204,13 +390,46 @@
     <div id="savedScenesList" class="dialog-list"></div>
   </dialog>
 
+  <!-- VERSION HISTORY DIALOG -->
+  <dialog id="versionDialog" aria-labelledby="versionTitle">
+    <div class="dialog-header">
+      <h1 id="versionTitle">Project Version History</h1>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </div>
+    <div class="toolbar-group">
+      <input id="versionLabelInput" type="text" placeholder="Snapshot label (e.g. Before moving sofa)" style="flex:1;" />
+      <button id="btnSaveVersion" type="button" class="btn-emerald">Save Snapshot</button>
+    </div>
+    <div id="versionList" class="dialog-list"></div>
+  </dialog>
+
+  <!-- ENVIRONMENT & LIGHTING DIALOG -->
+  <dialog id="envDialog" aria-labelledby="envTitle">
+    <div class="dialog-header">
+      <h1 id="envTitle">Lighting &amp; Environment Settings</h1>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="envBgColor">Viewport Background</label>
+      <input id="envBgColor" type="color" value="#090d14" style="width:100%;" />
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="envAmbient">Ambient / Hemisphere Intensity</label>
+      <input id="envAmbient" type="range" min="0" max="2" step="0.1" value="0.8" />
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="envDir">Directional Sun Intensity</label>
+      <input id="envDir" type="range" min="0" max="2.5" step="0.1" value="1.15" />
+    </div>
+  </dialog>
+
   <!-- CONFIRM REPLACE SCENE DIALOG -->
   <dialog id="confirmReplaceDialog" aria-labelledby="confirmReplaceTitle">
     <div class="dialog-header">
       <h1 id="confirmReplaceTitle">Replace Current Scene?</h1>
     </div>
     <p style="font-size:0.84rem; color:var(--text-muted); line-height:1.45;">
-      Loading a saved scene will replace the objects currently in the 3D viewport. Do you want to continue?
+      Loading a saved scene will replace the objects currently in the 3D viewport. Continue?
     </p>
     <form method="dialog" class="dialog-footer">
       <button value="cancel" autofocus>Cancel</button>
@@ -224,7 +443,7 @@
       <h1 id="jsonDialogTitle">Scene JSON Export / Import</h1>
       <form method="dialog"><button type="submit">Close</button></form>
     </div>
-    <textarea id="jsonTextarea" rows="11" aria-label="Scene JSON payload" style="font-family:monospace; font-size:0.76rem;"></textarea>
+    <textarea id="jsonTextarea" rows="11" aria-label="Scene JSON payload" style="font-family:monospace; font-size:0.75rem;"></textarea>
     <div class="dialog-footer">
       <button id="btnDownloadJson" type="button">Download .json</button>
       <button id="btnImportJson" type="button" class="btn-primary">Import into Viewport</button>
@@ -240,7 +459,7 @@
     <p id="arUnavailableReason" style="font-size:0.84rem; line-height:1.5;"></p>
     <p id="arCameraStatus" style="font-size:0.78rem; color:var(--text-muted);"></p>
     <p style="font-size:0.76rem; color:var(--text-muted); line-height:1.45;">
-      Note: AR-Studio does not fake spatial surface tracking using a plain webcam backdrop. For live spatial AR hit-testing, open this app on an ARCore-supported Android phone in Chrome over <strong>HTTPS</strong> or <strong>localhost</strong> (via USB port forwarding), or install the native Android APK in <code>app/</code>.
+      Note: AR-Studio does not fake spatial surface tracking using a plain webcam backdrop. For live WebXR hit-testing, open on an ARCore-supported Android phone in Chrome over <strong>HTTPS</strong> or <strong>localhost</strong> (via ADB port forwarding), or run the native Android APK.
     </p>
   </dialog>
 
