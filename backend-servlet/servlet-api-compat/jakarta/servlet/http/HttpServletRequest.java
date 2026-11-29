@@ -8,4 +8,5 @@ public interface HttpServletRequest {
     String getRequestURI();
     String getParameter(String name);
     BufferedReader getReader() throws IOException;
+    default String getHeader(String name) { return null; }
 }

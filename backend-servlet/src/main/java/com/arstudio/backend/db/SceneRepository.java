@@ -15,11 +15,20 @@ public interface SceneRepository {
     boolean deleteById(long id) throws BackendDatabaseException;
     int count() throws BackendDatabaseException;
 
-    // Projects
+    // Users & Sessions
+    UserEntity registerUser(String username, String displayName, String passwordHash) throws BackendDatabaseException;
+    UserEntity findUserByUsername(String username) throws BackendDatabaseException;
+    UserEntity findUserById(long id) throws BackendDatabaseException;
+    void createSession(String tokenHash, long userId, long expiresAt) throws BackendDatabaseException;
+    UserEntity findUserBySessionTokenHash(String tokenHash) throws BackendDatabaseException;
+    void deleteSession(String tokenHash) throws BackendDatabaseException;
+
+    // Projects (with ownership scoping)
     ProjectEntity saveProject(ProjectEntity project) throws BackendDatabaseException;
     ProjectEntity updateProject(long id, ProjectEntity project) throws BackendDatabaseException;
     ProjectEntity findProjectById(long id) throws BackendDatabaseException;
     List<ProjectEntity> listProjects(String query, String sort) throws BackendDatabaseException;
+    List<ProjectEntity> listProjectsForUser(long userId, String query, String sort) throws BackendDatabaseException;
     ProjectEntity duplicateProject(long id) throws BackendDatabaseException;
     boolean deleteProjectById(long id) throws BackendDatabaseException;
     int countProjects() throws BackendDatabaseException;

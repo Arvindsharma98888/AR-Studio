@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public class DatabaseManager implements SceneRepository {
 
-    public static final int SCHEMA_VERSION = 2;
+    public static final int SCHEMA_VERSION = 3;
 
     public static final Set<String> VALID_OBJECT_TYPES = Set.of(
             "CUBE", "SPHERE", "CYLINDER", "CONE",
@@ -47,7 +47,16 @@ public class DatabaseManager implements SceneRepository {
             "username TEXT NOT NULL UNIQUE, " +
             "display_name TEXT NOT NULL, " +
             "role TEXT NOT NULL DEFAULT 'Designer', " +
+            "password_hash TEXT NOT NULL DEFAULT '', " +
             "created_at INTEGER NOT NULL)";
+
+    public static final String CREATE_SESSIONS_SQL =
+            "CREATE TABLE IF NOT EXISTS sessions (" +
+            "token_hash TEXT PRIMARY KEY, " +
+            "user_id INTEGER NOT NULL, " +
+            "expires_at INTEGER NOT NULL, " +
+            "created_at INTEGER NOT NULL, " +
+            "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)";
 
     public static final String CREATE_PROJECTS_SQL =
             "CREATE TABLE IF NOT EXISTS projects (" +
@@ -142,12 +151,15 @@ public class DatabaseManager implements SceneRepository {
     private final String jdbcUrl;
     private final Path fallbackFile;
 
+    private final Map<Long, UserEntity> userStore = new LinkedHashMap<>();
+    private final Map<String, long[]> sessionStore = new LinkedHashMap<>(); // tokenHash -> [userId, expiresAt, createdAt]
     private final Map<Long, ProjectEntity> projectStore = new LinkedHashMap<>();
     private final Map<Long, SceneEntity> sceneStore = new LinkedHashMap<>();
     private final Map<Long, ProjectVersionEntity> versionStore = new LinkedHashMap<>();
     private final Map<Long, AssetEntity> assetStore = new LinkedHashMap<>();
     private final List<CatalogObjectEntity> catalogCache = new ArrayList<>();
 
+    private final AtomicLong userSeq = new AtomicLong(2);
     private final AtomicLong projectSeq = new AtomicLong(1);
     private final AtomicLong sceneSeq = new AtomicLong(1);
     private final AtomicLong objectSeq = new AtomicLong(1);
@@ -182,6 +194,7 @@ public class DatabaseManager implements SceneRepository {
             initializeJdbcSchemaWithMigrations();
         } else {
             loadFallbackStore();
+            seedDefaultUserIfMissing();
             seedDefaultProjectAndSceneIfEmpty();
         }
     }
@@ -189,21 +202,20 @@ public class DatabaseManager implements SceneRepository {
     private void initializeJdbcSchemaWithMigrations() {
         try (Connection conn = openJdbcConnection(); Statement stmt = conn.createStatement()) {
             stmt.execute(CREATE_USERS_SQL);
+            stmt.execute(CREATE_SESSIONS_SQL);
             stmt.execute(CREATE_PROJECTS_SQL);
             stmt.execute(CREATE_SCENES_SQL);
             stmt.execute(CREATE_SCENE_OBJECTS_SQL);
             stmt.execute(CREATE_CATALOG_SQL);
             stmt.execute(CREATE_ASSETS_SQL);
             stmt.execute(CREATE_VERSIONS_SQL);
-            stmt.execute("CREATE INDEX IF NOT EXISTS idx_scenes_project ON scenes(project_id)");
-            stmt.execute("CREATE INDEX IF NOT EXISTS idx_objects_scene ON scene_objects(scene_id)");
-            stmt.execute("CREATE INDEX IF NOT EXISTS idx_versions_project ON project_versions(project_id)");
 
             int currentVersion = 0;
             try (ResultSet rs = stmt.executeQuery("PRAGMA user_version")) {
                 if (rs.next()) currentVersion = rs.getInt(1);
             }
             if (currentVersion < SCHEMA_VERSION) {
+                addColumnIfMissing(conn, "users", "password_hash", "TEXT NOT NULL DEFAULT ''");
                 addColumnIfMissing(conn, "scenes", "project_id", "INTEGER NOT NULL DEFAULT 1");
                 addColumnIfMissing(conn, "scenes", "room_config_json", "TEXT NOT NULL DEFAULT '{}'");
                 addColumnIfMissing(conn, "scene_objects", "roughness", "REAL NOT NULL DEFAULT 0.35");
@@ -216,12 +228,27 @@ public class DatabaseManager implements SceneRepository {
                 stmt.execute("PRAGMA user_version = " + SCHEMA_VERSION);
             }
 
-            stmt.execute("INSERT OR IGNORE INTO users (id, username, display_name, role, created_at) " +
-                    "VALUES (1, 'arstudio-team', 'AR Studio Workspace', 'Designer', " + System.currentTimeMillis() + ")");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_scenes_project ON scenes(project_id)");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_objects_scene ON scene_objects(scene_id)");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_versions_project ON project_versions(project_id)");
+
+            String demoHash = AuthUtil.hashPassword("Demo@1234");
+            try (PreparedStatement ups = conn.prepareStatement(
+                    "INSERT OR IGNORE INTO users (id, username, display_name, role, password_hash, created_at) VALUES (1, 'arstudio-team', 'AR Studio Workspace', 'Designer', ?, ?)")) {
+                ups.setString(1, demoHash);
+                ups.setLong(2, System.currentTimeMillis());
+                ups.executeUpdate();
+            }
+            try (PreparedStatement ups = conn.prepareStatement(
+                    "UPDATE users SET password_hash = ? WHERE id = 1 AND (password_hash IS NULL OR password_hash = '')")) {
+                ups.setString(1, demoHash);
+                ups.executeUpdate();
+            }
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to initialize SQLite schema: " + e.getMessage(), e);
         }
         seedCatalogJdbc();
+        importFallbackStoreIntoJdbcIfNeeded();
         seedDefaultProjectAndSceneIfEmpty();
     }
 
@@ -791,25 +818,32 @@ public class DatabaseManager implements SceneRepository {
 
     @Override
     public synchronized List<ProjectEntity> listProjects(String query, String sort) throws BackendDatabaseException {
+        return listProjectsForUser(0L, query, sort);
+    }
+
+    @Override
+    public synchronized List<ProjectEntity> listProjectsForUser(long userId, String query, String sort) throws BackendDatabaseException {
         List<ProjectEntity> list = new ArrayList<>();
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         if (!jdbcAvailable) {
             for (ProjectEntity p : projectStore.values()) {
+                if (userId > 0 && p.getUserId() != userId) continue;
                 if (q.isEmpty() || p.getProjectName().toLowerCase(Locale.ROOT).contains(q)
                         || p.getDescription().toLowerCase(Locale.ROOT).contains(q)) {
                     list.add(p);
                 }
             }
         } else {
-            String sql = "SELECT * FROM projects";
-            try (Connection conn = openJdbcConnection();
-                 PreparedStatement ps = conn.prepareStatement(sql);
-                 ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    ProjectEntity p = mapProjectRow(rs);
-                    if (q.isEmpty() || p.getProjectName().toLowerCase(Locale.ROOT).contains(q)
-                            || p.getDescription().toLowerCase(Locale.ROOT).contains(q)) {
-                        list.add(p);
+            String sql = userId > 0 ? "SELECT * FROM projects WHERE user_id = ?" : "SELECT * FROM projects";
+            try (Connection conn = openJdbcConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+                if (userId > 0) ps.setLong(1, userId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        ProjectEntity p = mapProjectRow(rs);
+                        if (q.isEmpty() || p.getProjectName().toLowerCase(Locale.ROOT).contains(q)
+                                || p.getDescription().toLowerCase(Locale.ROOT).contains(q)) {
+                            list.add(p);
+                        }
                     }
                 }
             } catch (SQLException e) {
@@ -822,6 +856,167 @@ public class DatabaseManager implements SceneRepository {
             list.sort(Comparator.comparingLong(ProjectEntity::getUpdatedAt).reversed());
         }
         return list;
+    }
+
+    // ==================== USERS & SESSIONS ====================
+
+    private void seedDefaultUserIfMissing() {
+        if (!userStore.containsKey(1L)) {
+            long now = System.currentTimeMillis();
+            userStore.put(1L, new UserEntity(1L, "arstudio-team", "AR Studio Workspace", "Designer",
+                    AuthUtil.hashPassword("Demo@1234"), now));
+            try { persistFallbackStore(); } catch (BackendDatabaseException ignored) {}
+        }
+    }
+
+    @Override
+    public synchronized UserEntity registerUser(String username, String displayName, String passwordHash) throws BackendDatabaseException {
+        String cleanUser = username == null ? "" : username.trim().toLowerCase(Locale.ROOT);
+        if (!cleanUser.matches("^[a-z0-9._-]{3,40}$")) {
+            throw new BackendDatabaseException("Username must be 3-40 chars (letters, digits, ., _, -)");
+        }
+        String cleanDisplay = (displayName == null || displayName.isBlank()) ? cleanUser : displayName.trim();
+        if (findUserByUsername(cleanUser) != null) {
+            throw new BackendDatabaseException("Username already exists: " + cleanUser);
+        }
+        long now = System.currentTimeMillis();
+        UserEntity created;
+        if (!jdbcAvailable) {
+            long id = userSeq.getAndIncrement();
+            created = new UserEntity(id, cleanUser, cleanDisplay, "Designer", passwordHash, now);
+            userStore.put(id, created);
+            persistFallbackStore();
+        } else {
+            String sql = "INSERT INTO users (username, display_name, role, password_hash, created_at) VALUES (?, ?, 'Designer', ?, ?)";
+            try (Connection conn = openJdbcConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+                ps.setString(1, cleanUser);
+                ps.setString(2, cleanDisplay);
+                ps.setString(3, passwordHash);
+                ps.setLong(4, now);
+                ps.executeUpdate();
+                try (ResultSet keys = ps.getGeneratedKeys()) {
+                    long id = keys.next() ? keys.getLong(1) : 2L;
+                    created = new UserEntity(id, cleanUser, cleanDisplay, "Designer", passwordHash, now);
+                }
+            } catch (SQLException e) {
+                throw new BackendDatabaseException("Failed to register user: " + e.getMessage(), e);
+            }
+        }
+        // Provision an empty starter workspace project for newly registered users
+        saveProject(new ProjectEntity(0, created.getId(), cleanDisplay + "'s Workspace",
+                "Starter 3D workspace", 6.0f, 5.0f, 3.0f, "#1e293b", "#334155", "", now, now));
+        return created;
+    }
+
+    @Override
+    public synchronized UserEntity findUserByUsername(String username) throws BackendDatabaseException {
+        if (username == null || username.isBlank()) return null;
+        String clean = username.trim().toLowerCase(Locale.ROOT);
+        if (!jdbcAvailable) {
+            return userStore.values().stream()
+                    .filter(u -> u.getUsername().equalsIgnoreCase(clean))
+                    .findFirst().orElse(null);
+        }
+        try (Connection conn = openJdbcConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT * FROM users WHERE LOWER(username) = ?")) {
+            ps.setString(1, clean);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapUserRow(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw new BackendDatabaseException("Failed to lookup user", e);
+        }
+    }
+
+    @Override
+    public synchronized UserEntity findUserById(long id) throws BackendDatabaseException {
+        if (id <= 0) return null;
+        if (!jdbcAvailable) return userStore.get(id);
+        try (Connection conn = openJdbcConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT * FROM users WHERE id = ?")) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapUserRow(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw new BackendDatabaseException("Failed to find user by id", e);
+        }
+    }
+
+    @Override
+    public synchronized void createSession(String tokenHash, long userId, long expiresAt) throws BackendDatabaseException {
+        long now = System.currentTimeMillis();
+        if (!jdbcAvailable) {
+            sessionStore.put(tokenHash, new long[]{userId, expiresAt, now});
+            persistFallbackStore();
+            return;
+        }
+        try (Connection conn = openJdbcConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "INSERT OR REPLACE INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")) {
+            ps.setString(1, tokenHash);
+            ps.setLong(2, userId);
+            ps.setLong(3, expiresAt);
+            ps.setLong(4, now);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new BackendDatabaseException("Failed to create session", e);
+        }
+    }
+
+    @Override
+    public synchronized UserEntity findUserBySessionTokenHash(String tokenHash) throws BackendDatabaseException {
+        if (tokenHash == null || tokenHash.isBlank()) return null;
+        long now = System.currentTimeMillis();
+        if (!jdbcAvailable) {
+            long[] meta = sessionStore.get(tokenHash);
+            if (meta == null || meta[1] <= now) {
+                if (meta != null) {
+                    sessionStore.remove(tokenHash);
+                    persistFallbackStore();
+                }
+                return null;
+            }
+            return userStore.get(meta[0]);
+        }
+        String sql = "SELECT u.*, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?";
+        try (Connection conn = openJdbcConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tokenHash);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                if (rs.getLong("expires_at") <= now) {
+                    deleteSession(tokenHash);
+                    return null;
+                }
+                return mapUserRow(rs);
+            }
+        } catch (SQLException e) {
+            throw new BackendDatabaseException("Failed to verify session", e);
+        }
+    }
+
+    @Override
+    public synchronized void deleteSession(String tokenHash) throws BackendDatabaseException {
+        if (tokenHash == null || tokenHash.isBlank()) return;
+        if (!jdbcAvailable) {
+            if (sessionStore.remove(tokenHash) != null) persistFallbackStore();
+            return;
+        }
+        try (Connection conn = openJdbcConnection();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM sessions WHERE token_hash = ?")) {
+            ps.setString(1, tokenHash);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new BackendDatabaseException("Failed to delete session", e);
+        }
+    }
+
+    private UserEntity mapUserRow(ResultSet rs) throws SQLException {
+        return new UserEntity(
+                rs.getLong("id"), rs.getString("username"), rs.getString("display_name"),
+                rs.getString("role"), rs.getString("password_hash"), rs.getLong("created_at")
+        );
     }
 
     @Override
@@ -1152,8 +1347,63 @@ public class DatabaseManager implements SceneRepository {
 
     // ==================== FALLBACK STORE MIGRATION & PERSISTENCE ====================
 
+    private void importFallbackStoreIntoJdbcIfNeeded() {
+        try {
+            if (!Files.exists(fallbackFile) || count() > 0) return;
+            loadFallbackStore();
+            if (sceneStore.isEmpty() && projectStore.isEmpty()) return;
+            seedDefaultUserIfMissing();
+            try (Connection conn = openJdbcConnection()) {
+                for (UserEntity u : userStore.values()) {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT OR IGNORE INTO users (id, username, display_name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")) {
+                        ps.setLong(1, u.getId()); ps.setString(2, u.getUsername());
+                        ps.setString(3, u.getDisplayName()); ps.setString(4, u.getRole());
+                        ps.setString(5, u.getPasswordHash()); ps.setLong(6, u.getCreatedAt());
+                        ps.executeUpdate();
+                    }
+                }
+            }
+            if (countProjects() == 0) {
+                long now = System.currentTimeMillis();
+                saveProject(new ProjectEntity(1L, 1L, "Modern Study Workspace",
+                        "Imported legacy workspace", 6.0f, 5.0f, 3.0f, "#1e293b", "#334155", "", now, now));
+            }
+            for (ProjectEntity p : projectStore.values()) {
+                if (findProjectById(p.getId()) == null) saveProject(p);
+            }
+            for (SceneEntity s : sceneStore.values()) {
+                saveSceneJdbc(s);
+            }
+            for (ProjectVersionEntity v : versionStore.values()) {
+                saveVersion(v.getProjectId(), v.getLabel(), v.getSnapshotJson());
+            }
+            for (AssetEntity a : assetStore.values()) {
+                saveAsset(a);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            userStore.clear();
+            sessionStore.clear();
+            projectStore.clear();
+            sceneStore.clear();
+            versionStore.clear();
+            assetStore.clear();
+        }
+    }
+
     private void persistFallbackStore() throws BackendDatabaseException {
         StringBuilder sb = new StringBuilder();
+        for (UserEntity u : userStore.values()) {
+            sb.append("USER|").append(u.getId()).append('|').append(enc(u.getUsername())).append('|')
+              .append(enc(u.getDisplayName())).append('|').append(enc(u.getRole())).append('|')
+              .append(enc(u.getPasswordHash())).append('|').append(u.getCreatedAt()).append('\n');
+        }
+        for (Map.Entry<String, long[]> se : sessionStore.entrySet()) {
+            long[] v = se.getValue();
+            sb.append("SESS|").append(enc(se.getKey())).append('|').append(v[0]).append('|')
+              .append(v[1]).append('|').append(v[2]).append('\n');
+        }
         for (ProjectEntity p : projectStore.values()) {
             sb.append("PROJ|").append(p.getId()).append('|').append(p.getUserId()).append('|')
               .append(enc(p.getProjectName())).append('|').append(enc(p.getDescription())).append('|')
@@ -1203,12 +1453,18 @@ public class DatabaseManager implements SceneRepository {
             Map<Long, List<PlacedObjectEntity>> objMap = new LinkedHashMap<>();
             Map<Long, String[]> sceneMeta = new LinkedHashMap<>();
             Map<Long, Boolean> sceneIsV3 = new LinkedHashMap<>();
-            long maxProj = 0, maxScene = 0, maxObj = 0, maxVer = 0, maxAsset = 0;
+            long maxUser = 1, maxProj = 0, maxScene = 0, maxObj = 0, maxVer = 0, maxAsset = 0;
 
             for (String line : lines) {
                 if (line.isBlank()) continue;
                 String[] p = line.split("\\|", -1);
-                if ("PROJ".equals(p[0]) && p.length >= 13) {
+                if ("USER".equals(p[0]) && p.length >= 7) {
+                    long uid = Long.parseLong(p[1]);
+                    maxUser = Math.max(maxUser, uid);
+                    userStore.put(uid, new UserEntity(uid, dec(p[2]), dec(p[3]), dec(p[4]), dec(p[5]), Long.parseLong(p[6])));
+                } else if ("SESS".equals(p[0]) && p.length >= 5) {
+                    sessionStore.put(dec(p[1]), new long[]{Long.parseLong(p[2]), Long.parseLong(p[3]), Long.parseLong(p[4])});
+                } else if ("PROJ".equals(p[0]) && p.length >= 13) {
                     long id = Long.parseLong(p[1]);
                     maxProj = Math.max(maxProj, id);
                     projectStore.put(id, new ProjectEntity(
@@ -1282,6 +1538,7 @@ public class DatabaseManager implements SceneRepository {
                     ));
                 }
             }
+            userSeq.set(maxUser + 1);
             projectSeq.set(maxProj + 1);
             sceneSeq.set(maxScene + 1);
             objectSeq.set(maxObj + 1);
