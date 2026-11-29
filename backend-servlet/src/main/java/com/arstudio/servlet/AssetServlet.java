@@ -1,0 +1,189 @@
+package com.arstudio.servlet;
+
+import com.arstudio.backend.db.AssetEntity;
+import com.arstudio.backend.db.BackendDatabaseException;
+import com.arstudio.backend.db.DatabaseManager;
+import com.arstudio.backend.db.SceneRepository;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Servlet handling validated custom 3D model asset uploads (.glb / .gltf) with
+ * magic-byte/JSON checks, size limits, and path-traversal protection (/api/assets).
+ */
+@WebServlet(name = "AssetServlet", urlPatterns = {"/api/assets"})
+public class AssetServlet extends HttpServlet {
+
+    private static final int MAX_ASSET_BYTES = 3 * 1024 * 1024;
+    private final SceneRepository repository;
+    private final Path uploadDir;
+
+    public AssetServlet() {
+        this(DatabaseManager.getInstance(), Path.of("ar_studio_uploads"));
+    }
+
+    public AssetServlet(SceneRepository repository, Path uploadDir) {
+        this.repository = repository;
+        this.uploadDir = uploadDir.toAbsolutePath().normalize();
+    }
+
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        String downloadIdParam = req.getParameter("downloadId");
+        if (downloadIdParam != null && !downloadIdParam.isBlank()) {
+            long id = ServletSupport.parsePositiveId(downloadIdParam);
+            if (id <= 0) {
+                ServletSupport.configureJsonHeaders(resp);
+                resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                resp.getWriter().write("{\"error\":\"Invalid asset id\"}");
+                return;
+            }
+            try {
+                AssetEntity asset = repository.findAssetById(id);
+                if (asset == null) {
+                    ServletSupport.configureJsonHeaders(resp);
+                    resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
+                    resp.getWriter().write("{\"error\":\"Asset not found\"}");
+                    return;
+                }
+                Path file = Path.of(asset.getStoragePath()).toAbsolutePath().normalize();
+                if (!file.startsWith(uploadDir) || !Files.exists(file)) {
+                    ServletSupport.configureJsonHeaders(resp);
+                    resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
+                    resp.getWriter().write("{\"error\":\"Stored asset file missing\"}");
+                    return;
+                }
+                String payload = Files.readString(file, StandardCharsets.UTF_8);
+                resp.setContentType("application/json");
+                resp.setCharacterEncoding("UTF-8");
+                resp.setStatus(HttpServletResponse.SC_OK);
+                resp.getWriter().write("{\"id\":" + asset.getId()
+                        + ",\"assetName\":\"" + JsonUtil.escape(asset.getAssetName())
+                        + "\",\"fileName\":\"" + JsonUtil.escape(asset.getFileName())
+                        + "\",\"mimeType\":\"" + JsonUtil.escape(asset.getMimeType())
+                        + "\",\"dataBase64\":\"" + payload + "\"}");
+                return;
+            } catch (BackendDatabaseException e) {
+                ServletSupport.configureJsonHeaders(resp);
+                resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                resp.getWriter().write("{\"error\":\"Internal asset error\"}");
+                return;
+            }
+        }
+
+        ServletSupport.configureJsonHeaders(resp);
+        String projParam = req.getParameter("projectId");
+        long pid = (projParam != null && !projParam.isBlank()) ? ServletSupport.parsePositiveId(projParam) : 0L;
+        try (PrintWriter out = resp.getWriter()) {
+            resp.setStatus(HttpServletResponse.SC_OK);
+            out.write(JsonUtil.assetsToJson(repository.listAssets(pid)));
+        } catch (BackendDatabaseException e) {
+            resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            resp.getWriter().write("{\"error\":\"Internal database error\"}");
+        }
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        ServletSupport.configureJsonHeaders(resp);
+        try (PrintWriter out = resp.getWriter()) {
+            String body = ServletSupport.readBody(req);
+            Map<String, Object> root = JsonUtil.parseObject(body);
+            long projectId = JsonUtil.getLong(root, "projectId", 1L);
+            String assetName = JsonUtil.getString(root, "assetName", "").trim();
+            String rawFileName = JsonUtil.getString(root, "fileName", "").trim();
+            String dataBase64 = JsonUtil.getString(root, "dataBase64", "").trim();
+
+            if (assetName.isEmpty() || rawFileName.isEmpty() || dataBase64.isEmpty()) {
+                throw new IllegalArgumentException("assetName, fileName, and dataBase64 are required");
+            }
+            String cleanName = Path.of(rawFileName).getFileName().toString().replaceAll("[^a-zA-Z0-9._-]", "_");
+            String lower = cleanName.toLowerCase();
+            if (!lower.endsWith(".glb") && !lower.endsWith(".gltf")) {
+                throw new IllegalArgumentException("Only .glb and .gltf 3D model uploads are permitted");
+            }
+
+            byte[] bytes;
+            try {
+                bytes = Base64.getDecoder().decode(dataBase64);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Invalid base64 asset payload");
+            }
+            if (bytes.length == 0 || bytes.length > MAX_ASSET_BYTES) {
+                throw new IllegalArgumentException("Asset binary size must be between 1 byte and 3 MB");
+            }
+
+            String mimeType;
+            if (lower.endsWith(".glb")) {
+                if (bytes.length < 12 || bytes[0] != 'g' || bytes[1] != 'l' || bytes[2] != 'T' || bytes[3] != 'F') {
+                    throw new IllegalArgumentException("Invalid GLB header (missing 'glTF' magic bytes)");
+                }
+                mimeType = "model/gltf-binary";
+            } else {
+                String txt = new String(bytes, StandardCharsets.UTF_8).trim();
+                if (!txt.startsWith("{") || !txt.endsWith("}")) {
+                    throw new IllegalArgumentException("Invalid GLTF JSON structure");
+                }
+                mimeType = "model/gltf+json";
+            }
+
+            Files.createDirectories(uploadDir);
+            String safeFile = UUID.randomUUID() + "_" + cleanName + ".b64";
+            Path target = uploadDir.resolve(safeFile).normalize();
+            if (!target.startsWith(uploadDir)) {
+                throw new IllegalArgumentException("Unsafe asset storage path rejected");
+            }
+            Files.writeString(target, dataBase64, StandardCharsets.UTF_8);
+
+            AssetEntity saved = repository.saveAsset(new AssetEntity(
+                    0, projectId, assetName, cleanName, mimeType, bytes.length, target.toString(), System.currentTimeMillis()
+            ));
+            resp.setStatus(HttpServletResponse.SC_CREATED);
+            out.write(JsonUtil.assetToJson(saved));
+        } catch (IllegalArgumentException | BackendDatabaseException e) {
+            resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            resp.getWriter().write("{\"error\":\"" + JsonUtil.escape(e.getMessage()) + "\"}");
+        }
+    }
+
+    @Override
+    protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        ServletSupport.configureJsonHeaders(resp);
+        long id = ServletSupport.parsePositiveId(req.getParameter("id"));
+        try (PrintWriter out = resp.getWriter()) {
+            if (id <= 0) {
+                resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                out.write("{\"error\":\"Invalid asset id\"}");
+                return;
+            }
+            AssetEntity asset = repository.findAssetById(id);
+            if (asset == null || !repository.deleteAssetById(id)) {
+                resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
+                out.write("{\"error\":\"Asset not found\"}");
+                return;
+            }
+            try {
+                Path file = Path.of(asset.getStoragePath()).toAbsolutePath().normalize();
+                if (file.startsWith(uploadDir)) Files.deleteIfExists(file);
+            } catch (Exception ignored) {
+            }
+            resp.setStatus(HttpServletResponse.SC_OK);
+            out.write("{\"deleted\":true,\"id\":" + id + "}");
+        } catch (BackendDatabaseException e) {
+            resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            resp.getWriter().write("{\"error\":\"Internal database error\"}");
+        }
+    }
+}

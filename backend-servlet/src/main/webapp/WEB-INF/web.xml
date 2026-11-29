@@ -36,4 +36,31 @@
         <servlet-name>HealthServlet</servlet-name>
         <url-pattern>/api/health</url-pattern>
     </servlet-mapping>
+
+    <servlet>
+        <servlet-name>ProjectServlet</servlet-name>
+        <servlet-class>com.arstudio.servlet.ProjectServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>ProjectServlet</servlet-name>
+        <url-pattern>/api/projects</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>VersionServlet</servlet-name>
+        <servlet-class>com.arstudio.servlet.VersionServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>VersionServlet</servlet-name>
+        <url-pattern>/api/versions</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>AssetServlet</servlet-name>
+        <servlet-class>com.arstudio.servlet.AssetServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>AssetServlet</servlet-name>
+        <url-pattern>/api/assets</url-pattern>
+    </servlet-mapping>
 </web-app>

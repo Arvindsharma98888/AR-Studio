@@ -13,10 +13,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Servlet exposing the database-backed 7-item 3D object catalog (Cube, Sphere,
- * Cylinder, Cone, Chair, Table, Plant) with OOP geometry specs.
+ * Servlet exposing the database-backed object catalog with category and search filtering.
  */
 @WebServlet(name = "ObjectCatalogServlet", urlPatterns = {"/api/objects"})
 public class ObjectCatalogServlet extends HttpServlet {
@@ -33,17 +33,27 @@ public class ObjectCatalogServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-        resp.setContentType("application/json");
-        resp.setCharacterEncoding("UTF-8");
-        resp.setHeader("Access-Control-Allow-Origin", "*");
+        ServletSupport.configureJsonHeaders(resp);
+        String cat = req.getParameter("category");
+        String q = req.getParameter("q");
 
         try (PrintWriter out = resp.getWriter()) {
-            List<CatalogObjectEntity> catalog = repository.listCatalog();
+            List<CatalogObjectEntity> all = repository.listCatalog();
+            List<CatalogObjectEntity> filtered = all.stream().filter(c -> {
+                boolean catOk = cat == null || cat.isBlank() || "all".equalsIgnoreCase(cat)
+                        || c.getCategory().equalsIgnoreCase(cat.trim());
+                boolean qOk = q == null || q.isBlank()
+                        || c.getObjectName().toLowerCase(Locale.ROOT).contains(q.trim().toLowerCase(Locale.ROOT))
+                        || c.getObjectType().toLowerCase(Locale.ROOT).contains(q.trim().toLowerCase(Locale.ROOT));
+                return catOk && qOk;
+            }).toList();
+
             resp.setStatus(HttpServletResponse.SC_OK);
-            out.write(JsonUtil.catalogToJson(catalog));
+            out.write(JsonUtil.catalogToJson(filtered));
         } catch (BackendDatabaseException e) {
+            System.err.println("[ObjectCatalogServlet] GET error: " + e.getMessage());
             resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            resp.getWriter().write("{\"error\":\"" + JsonUtil.escape(e.getMessage()) + "\"}");
+            resp.getWriter().write("{\"error\":\"Internal catalog error\"}");
         }
     }
 }

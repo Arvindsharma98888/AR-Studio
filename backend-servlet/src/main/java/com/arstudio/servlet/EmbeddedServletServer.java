@@ -44,6 +44,9 @@ public class EmbeddedServletServer {
         servletRoutes.put("/api/scenes", new SceneServlet());
         servletRoutes.put("/api/objects", new ObjectCatalogServlet());
         servletRoutes.put("/api/health", new HealthServlet());
+        servletRoutes.put("/api/projects", new ProjectServlet());
+        servletRoutes.put("/api/versions", new VersionServlet());
+        servletRoutes.put("/api/assets", new AssetServlet());
 
         for (Map.Entry<String, HttpServlet> entry : servletRoutes.entrySet()) {
             server.createContext(entry.getKey(), exchange -> dispatchToServlet(exchange, entry.getValue()));
@@ -67,7 +70,10 @@ public class EmbeddedServletServer {
 
     private void dispatchToServlet(HttpExchange exchange, HttpServlet servlet) throws IOException {
         if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
-            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+            String origin = exchange.getRequestHeaders().getFirst("Origin");
+            if (isAllowedOrigin(origin)) {
+                exchange.getResponseHeaders().add("Access-Control-Allow-Origin", origin);
+            }
             exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
             exchange.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type");
             exchange.sendResponseHeaders(204, -1);
@@ -176,11 +182,21 @@ public class EmbeddedServletServer {
         if (name.endsWith(".html")) return "text/html; charset=UTF-8";
         if (name.endsWith(".js") || name.endsWith(".mjs")) return "text/javascript; charset=UTF-8";
         if (name.endsWith(".css")) return "text/css; charset=UTF-8";
-        if (name.endsWith(".json")) return "application/json; charset=UTF-8";
+        if (name.endsWith(".json") || name.endsWith(".gltf")) return "application/json; charset=UTF-8";
+        if (name.endsWith(".glb")) return "model/gltf-binary";
+        if (name.endsWith(".bin")) return "application/octet-stream";
         if (name.endsWith(".svg")) return "image/svg+xml";
         if (name.endsWith(".png")) return "image/png";
         if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
         return "application/octet-stream";
+    }
+
+    private boolean isAllowedOrigin(String origin) {
+        if (origin == null || origin.isBlank()) return false;
+        return origin.startsWith("http://localhost")
+                || origin.startsWith("https://localhost")
+                || origin.startsWith("http://127.0.0.1")
+                || origin.startsWith("https://127.0.0.1");
     }
 
     private Map<String, String> parseQueryParams(String rawQuery) {

@@ -11,7 +11,6 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.ArrayList;
@@ -20,12 +19,6 @@ import java.util.Map;
 
 /**
  * Java Servlet handling RESTful CRUD operations for persisted 3D/AR Scenes.
- * Supports:
- *   GET    /api/scenes           (list all saved scenes)
- *   GET    /api/scenes?id={id}   (retrieve full scene + all scene_objects)
- *   POST   /api/scenes           (create scene with all objects & 9-DOF transforms)
- *   PUT    /api/scenes?id={id}   (update existing scene & replace objects transactionally)
- *   DELETE /api/scenes?id={id}   (cascade-delete scene & scene_objects)
  */
 @WebServlet(name = "SceneServlet", urlPatterns = {"/api/scenes"})
 public class SceneServlet extends HttpServlet {
@@ -42,11 +35,12 @@ public class SceneServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-        configureJsonHeaders(resp);
+        ServletSupport.configureJsonHeaders(resp);
         String idParam = req.getParameter("id");
+        String projParam = req.getParameter("projectId");
         try (PrintWriter out = resp.getWriter()) {
             if (idParam != null && !idParam.isBlank()) {
-                long id = parsePositiveId(idParam);
+                long id = ServletSupport.parsePositiveId(idParam);
                 if (id <= 0) {
                     resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                     out.write("{\"error\":\"Invalid scene id\"}");
@@ -60,24 +54,32 @@ public class SceneServlet extends HttpServlet {
                 }
                 resp.setStatus(HttpServletResponse.SC_OK);
                 out.write(JsonUtil.sceneToJson(scene));
-            } else {
-                List<SceneEntity> all = repository.findAll();
+            } else if (projParam != null && !projParam.isBlank()) {
+                long pid = ServletSupport.parsePositiveId(projParam);
+                if (pid <= 0) {
+                    resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                    out.write("{\"error\":\"Invalid projectId\"}");
+                    return;
+                }
                 resp.setStatus(HttpServletResponse.SC_OK);
-                out.write(JsonUtil.scenesToJson(all));
+                out.write(JsonUtil.scenesToJson(repository.findByProjectId(pid)));
+            } else {
+                resp.setStatus(HttpServletResponse.SC_OK);
+                out.write(JsonUtil.scenesToJson(repository.findAll()));
             }
         } catch (BackendDatabaseException e) {
+            System.err.println("[SceneServlet] GET error: " + e.getMessage());
             resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            resp.getWriter().write("{\"error\":\"" + JsonUtil.escape(e.getMessage()) + "\"}");
+            resp.getWriter().write("{\"error\":\"Internal database error\"}");
         }
     }
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-        configureJsonHeaders(resp);
-        String body = readBody(req);
+        ServletSupport.configureJsonHeaders(resp);
         try (PrintWriter out = resp.getWriter()) {
-            SceneEntity parsed = parseScenePayload(body);
-            SceneEntity saved = repository.saveScene(parsed);
+            String body = ServletSupport.readBody(req);
+            SceneEntity saved = repository.saveScene(parseScenePayload(body));
             resp.setStatus(HttpServletResponse.SC_CREATED);
             out.write(JsonUtil.sceneToJson(saved));
         } catch (IllegalArgumentException | BackendDatabaseException e) {
@@ -88,17 +90,16 @@ public class SceneServlet extends HttpServlet {
 
     @Override
     protected void doPut(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-        configureJsonHeaders(resp);
-        long id = parsePositiveId(req.getParameter("id"));
-        String body = readBody(req);
+        ServletSupport.configureJsonHeaders(resp);
+        long id = ServletSupport.parsePositiveId(req.getParameter("id"));
         try (PrintWriter out = resp.getWriter()) {
             if (id <= 0) {
                 resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"error\":\"Query parameter 'id' must be a positive integer\"}");
                 return;
             }
-            SceneEntity parsed = parseScenePayload(body);
-            SceneEntity updated = repository.updateScene(id, parsed);
+            String body = ServletSupport.readBody(req);
+            SceneEntity updated = repository.updateScene(id, parseScenePayload(body));
             if (updated == null) {
                 resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 out.write("{\"error\":\"Scene not found\"}");
@@ -114,17 +115,15 @@ public class SceneServlet extends HttpServlet {
 
     @Override
     protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-        configureJsonHeaders(resp);
-        String idParam = req.getParameter("id");
+        ServletSupport.configureJsonHeaders(resp);
+        long id = ServletSupport.parsePositiveId(req.getParameter("id"));
         try (PrintWriter out = resp.getWriter()) {
-            long id = parsePositiveId(idParam);
             if (id <= 0) {
                 resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"error\":\"Query parameter 'id' must be a positive integer\"}");
                 return;
             }
-            boolean deleted = repository.deleteById(id);
-            if (!deleted) {
+            if (!repository.deleteById(id)) {
                 resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 out.write("{\"error\":\"Scene not found\"}");
                 return;
@@ -132,8 +131,9 @@ public class SceneServlet extends HttpServlet {
             resp.setStatus(HttpServletResponse.SC_OK);
             out.write("{\"deleted\":true,\"id\":" + id + "}");
         } catch (BackendDatabaseException e) {
+            System.err.println("[SceneServlet] DELETE error: " + e.getMessage());
             resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            resp.getWriter().write("{\"error\":\"" + JsonUtil.escape(e.getMessage()) + "\"}");
+            resp.getWriter().write("{\"error\":\"Internal database error\"}");
         }
     }
 
@@ -144,8 +144,10 @@ public class SceneServlet extends HttpServlet {
         if (sceneName == null || sceneName.isBlank()) {
             throw new IllegalArgumentException("Field 'sceneName' is required");
         }
+        long projectId = JsonUtil.getLong(root, "projectId", 1L);
         String description = JsonUtil.getString(root, "description", "");
         String platform = JsonUtil.getString(root, "platform", "Web-AR");
+        String roomConfigJson = JsonUtil.getString(root, "roomConfigJson", "{}");
 
         List<PlacedObjectEntity> objects = new ArrayList<>();
         Object rawObjects = root.get("objects");
@@ -170,43 +172,26 @@ public class SceneServlet extends HttpServlet {
                 float sx = JsonUtil.getFloat(o, "scaleX", JsonUtil.getFloat(o, "scale_x", uniformScale));
                 float sy = JsonUtil.getFloat(o, "scaleY", JsonUtil.getFloat(o, "scale_y", uniformScale));
                 float sz = JsonUtil.getFloat(o, "scaleZ", JsonUtil.getFloat(o, "scale_z", uniformScale));
-                String color = JsonUtil.getString(o, "materialColor", JsonUtil.getString(o, "material_color", "#38bdf8"));
+                String color = ServletSupport.validateHexColor(
+                        JsonUtil.getString(o, "materialColor", JsonUtil.getString(o, "material_color", "#38bdf8")),
+                        "#38bdf8"
+                );
+                float roughness = JsonUtil.getFloat(o, "roughness", 0.35f);
+                float metalness = JsonUtil.getFloat(o, "metalness", 0.12f);
+                float opacity = JsonUtil.getFloat(o, "opacity", 1.0f);
+                String preset = JsonUtil.getString(o, "materialPreset", "custom");
+                String parentUid = JsonUtil.getString(o, "parentUid", "");
+                long assetId = JsonUtil.getLong(o, "assetId", 0L);
 
                 objects.add(new PlacedObjectEntity(
                         0, 0, objectType, objectName,
-                        px, py, pz, rx, ry, rz, sx, sy, sz, color
+                        px, py, pz, rx, ry, rz, sx, sy, sz, color,
+                        roughness, metalness, opacity, preset, parentUid, assetId
                 ));
             }
         }
 
         long now = System.currentTimeMillis();
-        return new SceneEntity(0, sceneName, description, platform, now, now, objects);
-    }
-
-    private long parsePositiveId(String raw) {
-        if (raw == null || raw.isBlank()) return -1;
-        try {
-            long val = Long.parseLong(raw.trim());
-            return val > 0 ? val : -1;
-        } catch (NumberFormatException e) {
-            return -1;
-        }
-    }
-
-    private String readBody(HttpServletRequest req) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader reader = req.getReader()) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line);
-            }
-        }
-        return sb.toString();
-    }
-
-    private void configureJsonHeaders(HttpServletResponse resp) {
-        resp.setContentType("application/json");
-        resp.setCharacterEncoding("UTF-8");
-        resp.setHeader("Access-Control-Allow-Origin", "*");
+        return new SceneEntity(0, projectId, sceneName, description, platform, roomConfigJson, now, now, objects);
     }
 }

@@ -13,8 +13,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 
 /**
- * Health and diagnostics Servlet reporting backend service status,
- * active storage engine, saved scene count, and catalog entry count.
+ * Health and diagnostics Servlet reporting service status, storage engine, schema version, and entity counts.
  */
 @WebServlet(name = "HealthServlet", urlPatterns = {"/api/health"})
 public class HealthServlet extends HttpServlet {
@@ -31,21 +30,22 @@ public class HealthServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-        resp.setContentType("application/json");
-        resp.setCharacterEncoding("UTF-8");
-        resp.setHeader("Access-Control-Allow-Origin", "*");
-
+        ServletSupport.configureJsonHeaders(resp);
         try (PrintWriter out = resp.getWriter()) {
-            int count = repository.count();
+            int scenes = repository.count();
+            int projects = repository.countProjects();
             int catalogCount = repository.listCatalog().size();
             resp.setStatus(HttpServletResponse.SC_OK);
             out.write("{\"status\":\"healthy\",\"service\":\"ARStudio-Servlet\",\"storageEngine\":\""
                     + JsonUtil.escape(repository.getStorageEngineName())
-                    + "\",\"savedScenes\":" + count
+                    + "\",\"schemaVersion\":" + repository.getSchemaVersion()
+                    + ",\"savedProjects\":" + projects
+                    + ",\"savedScenes\":" + scenes
                     + ",\"catalogObjects\":" + catalogCount + "}");
         } catch (BackendDatabaseException e) {
+            System.err.println("[HealthServlet] error: " + e.getMessage());
             resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            resp.getWriter().write("{\"status\":\"degraded\",\"error\":\"" + JsonUtil.escape(e.getMessage()) + "\"}");
+            resp.getWriter().write("{\"status\":\"degraded\"}");
         }
     }
 }
