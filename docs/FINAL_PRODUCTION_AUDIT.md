@@ -1,37 +1,43 @@
-# Final Production Readiness Audit — AR-Studio (Updated After Auth & SQLite-JDBC Verification)
+# Final Production Readiness Audit — AR-Studio (Final Master Release)
 
 - **Repository:** `https://github.com/Arvindsharma98888/AR-Studio`
 - **Audit Date:** 2026-11-29
-- **Verification Scope:** Re-executed all backend Java tests (`16/16 PASS` under **both** `SQLite-JDBC` and `FileBacked-RelationalStore`) and full Playwright Chromium E2E suite (`15/15 PASS` against live `SQLite-JDBC` + `AuthServlet` server).
+- **Verification Scope:** Independently verified Java source (`DatabaseManager`, 7 Servlets, `AuthUtil`, `ServletSupport`), frontend ES modules (`editor.js`, `models.js`, `room.js`, `assistant.js`, `ar.js`), SQLite-JDBC 3.45.3.0 runtime execution, `.store` fallback parity, responsive Playwright Chrome E2E, and generated PPTX/docs.
 
 ---
 
-## 1. Executive Classification Summary
+## 1. Master Audit Matrix (VERIFIED / FAILED / NOT TESTED / REQUIRES PHYSICAL DEVICE)
 
-| # | Audit Area | Status | Key Evidence & Notes |
-| :-: | :--- | :---: | :--- |
-| 1a | WebXR Code Structure & Desktop Availability Check | **VERIFIED** | `js/ar.js` + `editor.js` (`setAnimationLoop`, `alpha: true`, `requestHitTestSource`, `#arUnavailableDialog`) |
-| 1b | Live Android WebXR Camera Feed & Surface Hit-Test | **REQUIRES PHYSICAL DEVICE** | No ARCore Android phone connected over HTTPS / ADB in sandbox; native Gradle APK build blocked by sandbox `~/.gradle` ACL |
-| 2a | Metric 3D Furniture Proportions & Unit Scale (`m`/`cm`/`mm`) | **VERIFIED** | Verified 16 procedural models in `js/models.js` (`1 unit = 1 m`) & Playwright T3/T7 live bounding readout |
-| 2b | Real-World AR Physical Room Scale Calibration | **REQUIRES PHYSICAL DEVICE** | `onPlaceAtMatrix` preserves `1:1` meter scale cleanly in code; physical room floor ruler calibration requires ARCore phone |
-| 3 | `SQLite-JDBC` vs `.store` Persistence Consistency | **VERIFIED** | `sqlite-jdbc-3.45.3.0.jar` wired in `run-server.ps1` & `run-tests.ps1`; **`16/16` Java tests pass under both `SQLite-JDBC` and `FileBacked-RelationalStore`**, with matching FK enforcement and Playwright `T13` SQLite restart survival |
-| 4 | Database Migration Safety (`v1 -> v3` `.db` & `.store`) | **VERIFIED** | Fixed ordering bug in `DatabaseManager` so `ALTER TABLE ... ADD COLUMN` executes BEFORE `CREATE INDEX`; verified binary SQLite v1 `.db` migration AND `.store` `SCENE2`/`OBJ2` migration in `Review2TestSuite` Test 3 |
-| 5 | User Authentication, Authorization & Ownership Isolation | **VERIFIED** | Implemented `AuthUtil` (`PBKDF2WithHmacSHA256` + salted hash), `AuthServlet` (`/api/auth` register/login/logout, SHA-256 session tokens in `sessions` table, `HttpOnly; SameSite=Lax` cookie + Bearer), `401` on unauth routes, `403` cross-user isolation verified in Java Test 16 & Playwright `T13` (`alice_e2e`) |
-| 6 | GLB/GLTF Upload Validation & File Handling Security | **VERIFIED** | `5 MB` JSON body cap (accommodating `3 MB` Base64 GLB uploads), strict `JsonUtil.parseObject()` `.gltf` JSON validation, `'glTF'` magic-byte check, path-traversal guard, and `?id=`/`?downloadId=` ownership enforcement |
-| 7 | All Java & Playwright Automated Test Suites | **VERIFIED** | `Review2TestSuite`: **`16/16 PASS`** (`SQLite-JDBC`) and **`16/16 PASS`** (`.store`); Playwright Chrome E2E: **`15/15 PASS`** (0 console/page/HTTP errors) |
-| 8 | Desktop, Tablet & Mobile Responsiveness | **VERIFIED** | `scrollWidth <= innerWidth + 1` verified across `1920x1080`, `1366x768`, `768x1024`, and `390x844` + screenshots inspected |
-| 9 | README, API Documentation & Presentation Accuracy | **VERIFIED** | Aligned `API_DOCUMENTATION.md`, `DATABASE_DESIGN.md`, and `ARStudio_Review2_Presentation.pptx` with Schema v3 & Auth endpoints |
-
----
-
-## 2. Summary of Bugs Found & Fixed During Audit + Remediation
-1. **Real SQLite v1 -> v3 Index-Before-Column Crash (`DatabaseManager.java`):** `CREATE INDEX idx_scenes_project` previously ran before `ALTER TABLE scenes ADD COLUMN project_id`, which threw `[SQLITE_ERROR] no such column: project_id` on real v1 `.db` files. Moved index creation after `ALTER TABLE` migrations and verified binary SQLite migration live.
-2. **Auth Race Condition on User Switch (`editor.js`):** Switching from `@arstudio-team` to newly registered user `@alice_e2e` called `loadCustomAssets()` with stale `activeProjectId = 1` before updating `activeProjectId` to the new user's workspace, triggering `403`. Added `syncActiveProjectAndAssets()` to resolve owned projects cleanly before fetching project assets.
-3. **3 MB Base64 GLB Ceiling & GLTF Parsing (`ServletSupport.java`, `AssetServlet.java`):** Raised JSON request body cap to `5 MB` and replaced naive `{...}` brace check with strict `JsonUtil.parseObject()`.
-4. **`.store` Foreign-Key Consistency (`DatabaseManager.java`):** Enforced project existence checks on `.store` writes (`saveScene`, `saveVersion`, `saveAsset`) plus automatic `.store` -> SQLite import on startup when SQLite DB is empty.
+| Area | Status | Inspected Files & Methods | Commands & Evidence | Bugs Found / Fixes Applied | Remaining Limitations / Actions |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **1a. WebXR Code & Desktop Fallback** | **VERIFIED** | `js/ar.js` (`checkAvailability`, `enterAR`, `updateFrame`, `exitAR`, `cleanupSession`), `js/editor.js` (`initThree`, `initAR`) | Playwright `T12`, `T15`: `alpha: true`, `setAnimationLoop`, `requestHitTestSource({ space: 'viewer' })`, `#arUnavailableDialog` verified | None | Must run over HTTPS on LAN/production (`window.isSecureContext`) |
+| **1b. Android WebXR Live Camera & Hit-Test** | **REQUIRES PHYSICAL DEVICE** | `js/ar.js` (`navigator.xr.requestSession('immersive-ar', ...)`), `app/` | No ARCore phone connected in sandbox; Gradle APK wrapper blocked by `~/.gradle` ACL | None | Execute Manual Android Procedure (Section 3 below) on ARCore hardware |
+| **2a. Metric Furniture Dimensions (`1 unit = 1 m`)** | **VERIFIED** | `js/models.js` (`OBJECT_DEFAULTS`, `buildObjectMesh`), `js/editor.js` (`updateInspector`, `m`/`cm`/`mm`) | Inspected all 16 builders (`BED` `1.50×1.00×2.00m`, `SOFA` `1.80×0.80×0.85m`, `TABLE` `1.20×0.765×0.75m`, `CHAIR` `0.42×0.87×0.42m`, `WARDROBE` `1.20×2.00×0.60m`, `DOOR` `0.97×2.115×0.12m`, `LAMP` `0.48×1.60×0.48m`); Playwright `T3`, `T7` | None | Physical ruler calibration on real floor requires physical device |
+| **2b. Physical Room AR Scale Accuracy** | **REQUIRES PHYSICAL DEVICE** | `js/editor.js` (`onPlaceAtMatrix`: decomposes `pos` & `quat` at `1:1` scale) | Static verification of matrix decomposition | None | Measure placed virtual chair/table with tape measure on Android ARCore |
+| **3. SQLite-JDBC & `.store` Persistence Consistency** | **VERIFIED** | `DatabaseManager.java` (`openJdbcConnection`, `saveScene*`, `listProjectsForUser`, `createDatabaseBackup`), `run-server.ps1`, `run-tests.ps1` | `run-tests.ps1` (`SQLite-JDBC` `17/17 PASS`) + `.store` fallback (`17/17 PASS`), Playwright `T1`, `T13` (`VACUUM INTO`, 6-thread concurrency, restart survival) | **Fixed:** `.store` FK check on `projectId`; `.store` backup target `.store` suffix | Keep `sqlite-jdbc-3.45.3.0.jar` on server classpath in deployment |
+| **4. Database Migrations (`v1 -> v3` & Rollback)** | **VERIFIED** | `DatabaseManager.java` (`initializeJdbcSchemaWithMigrations`, `addColumnIfMissing`, `importFallbackStoreIntoJdbcIfNeeded`, `loadFallbackStore`) | `Review2TestSuite` Test 3 (real binary SQLite v1 `.db` + `.store` `SCENE2`/`OBJ2` migration) | **Fixed:** Reordered `ALTER TABLE` before `CREATE INDEX`; wrapped DDL migration in explicit `conn.setAutoCommit(false)` transaction with `rollback()` + `PRAGMA table_info` check | Test against any production pre-existing customer DB backup before cutover |
+| **5. Auth, Authorization & Ownership Isolation** | **VERIFIED** | `AuthUtil.java`, `AuthServlet.java`, `ServletSupport.java` (`authenticate`, `requireAuthenticatedUser`, `requireOwnedProject`), all protected Servlets | `Review2TestSuite` Test 16 & Test 17 + Playwright `T1`, `T13` (`PBKDF2WithHmacSHA256`, SHA-256 `sessions`, `401` unauth, `403` cross-user IDOR guard, `429` rate limiter after 10 bad logins, `HttpOnly`/`SameSite=Lax`/`Secure`) | **Fixed:** In-memory login rate limiter (`429`), `X-Forwarded-Proto: https` -> `Secure` cookie flag, `ARSTUDIO_DISABLE_DEMO_USER` production gate, frontend project-switch fix (`syncActiveProjectAndAssets`) | Rate limiter is in-memory per single JVM node; set `ARSTUDIO_DISABLE_DEMO_USER=true` & enforce HTTPS reverse proxy in public deployment |
+| **6. GLB/GLTF Upload & File Security** | **VERIFIED** | `AssetServlet.java`, `ServletSupport.java`, `editor.js` (`handleGltfImport`) | `Review2TestSuite` Test 14 (`400` bad GLB magic, `400` malformed `.gltf` JSON, `201` on `2.95 MB` `.glb`, `../../` traversal strip, `?downloadId=`/`?id=` ownership check) | **Fixed:** `MAX_BODY_BYTES` raised to `5 MB` for `3 MB` Base64 payloads, strict `JsonUtil.parseObject()` `.gltf` parsing, `?id=` alias, explicit `credentials: 'same-origin'` | Non-embedded `.gltf` referencing external URIs are not server-proxied |
+| **7. Offline AI Design Assistant** | **VERIFIED** | `js/assistant.js` (`generateDesignRecommendations`), `editor.js` (`btnRunAssistant`) | Inspected full 55-line source + Playwright `T8` | None (honestly labeled "Offline Rule-Based") | Heuristic rules only (no external LLM calls; explicitly documented) |
+| **8. Automated Java & Playwright Suites** | **VERIFIED** | `Review2TestSuite.java` (17 tests), `e2e_v3_suite.mjs` (15 E2E checks) | Executed cleanly after final edits: `17/17 PASS` (`SQLite-JDBC`), `17/17 PASS` (`.store`), `15/15 PASS` Playwright (`0` console/HTTP errors) | Expanded Test 17 (concurrency, backup, `429`, `Secure` flag) + JSON re-import & Version Restore in E2E | None |
+| **9. Desktop, Tablet & Mobile Responsiveness** | **VERIFIED** | `css/studio.css`, `index.html`, `editor.js` | Playwright `T14` (`1920×1080`, `1366×768`, `768×1024`, `390×844` zero horizontal overflow + mobile drawers) + screenshot inspections | None | Touch gesture ergonomics on mobile pinch-zoom require physical device check |
+| **10. Docs & 14-Slide Presentation** | **VERIFIED** | `README.md`, `docs/*.md`, `TEAM_CONTRIBUTIONS.md`, `ARStudio_Review2_Presentation.pptx` | Regenerated 8-table Schema v3 ER + Architecture diagrams, added `auth_login.png`, updated all markdown & slides to match code | **Fixed:** Removed duplicated JSON import code in `editor.js` via `restoreSnapshot()`; synced 8-table `sessions` diagram & API docs | None |
 
 ---
 
-## 3. Remaining Actions Requiring Hardware Outside Sandbox
-1. **Live Physical Device Execution (`REQUIRES PHYSICAL DEVICE`):** Run WebXR `immersive-ar` tests on an ARCore-capable Android phone over HTTPS (or `adb reverse tcp:8080 tcp:8080`), build Android APK via local Android Studio / Gradle outside the restricted sandbox ACL, and test iOS ARKit (`ios-client/`) on iPhone hardware.
-2. **Production Secrets / TLS Termination:** Terminate HTTPS in front of the Java server when deploying outside `localhost` (required by mobile Chrome WebXR and secure cookies).
+## 2. Production Hardening Recommendations Before Public Internet Exposure
+1. Set environment variable **`ARSTUDIO_DISABLE_DEMO_USER=true`** so `arstudio-team` (`Demo@1234`) is never provisioned in public cloud environments.
+2. Deploy behind a **TLS/HTTPS reverse proxy** (Nginx/Caddy/Cloudflare) forwarding `X-Forwarded-Proto: https` so `AR_SESSION` cookies automatically receive the `; Secure` flag and Android Chrome enables WebXR `immersive-ar`.
+3. Add external edge rate limiting (reverse proxy / WAF) alongside `AuthServlet`'s per-username 60s window rate limiter.
+
+---
+
+## 3. Manual Testing Procedure for Physical Android ARCore Device (`REQUIRES PHYSICAL DEVICE`)
+1. Connect an ARCore-supported Android phone via USB debugging (`adb devices`) and forward port `8080`:
+   ```powershell
+   adb reverse tcp:8080 tcp:8080
+   ```
+2. Start AR-Studio on the workstation (`cd backend-servlet && .\run-server.ps1`) and open **`http://localhost:8080`** in **Google Chrome for Android** (treating `localhost` as a WebXR secure context).
+3. Sign in, load a furniture item (e.g., **Modern Chair** or **Study Table**), and tap **AR Mode** (`#btnEnterAr`).
+4. **Verify Camera & Reticle:** Grant Camera permission when prompted; confirm live camera passthrough renders cleanly behind the canvas and panning over a textured floor reveals the **cyan tracking reticle** (`reticle.visible === true`).
+5. **Verify Placement & Scale Calibration:** Tap screen to place the furniture (`onPlaceAtMatrix`), physically measure the seat/tabletop height with a real measuring tape against the expected metric height (`Chair ~0.87m total / 0.42m seat`, `Table ~0.76m`), test Rotate `+15°` and Scale buttons in `#arOverlayBar`, tap **Exit AR**, and confirm clean return to 3D viewport.

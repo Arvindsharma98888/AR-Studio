@@ -2,42 +2,45 @@
 
 ## 1. High-Level Architectural Overview
 
-**AR-Studio** uses a decoupled, multi-layer client–server architecture built around a **Java Servlet REST Backend**, a **7-table normalized SQLite/Relational Storage engine**, a **Three.js + WebXR interactive 3D CAD/Interior Editor**, and companion **Android (ARCore)** and **iOS (ARKit)** native clients.
+**AR-Studio** uses a decoupled, multi-layer client–server architecture built around a **Java Servlet REST Backend (7 Servlets)**, an **8-table normalized SQLite-JDBC Schema v3 storage engine** (`DatabaseManager.java` + `.store` fallback), a **Three.js + WebXR interactive 3D CAD/Interior Editor**, and companion **Android (ARCore)** and **iOS (ARKit)** native clients.
 
 ```text
 +------------------------------------------------------------------------------+
 |                        PRESENTATION & 3D ENGINE LAYER                        |
 |   backend-servlet/src/main/webapp/                                           |
-|   ├── index.html          (3-Column CAD Workspace + Accessible <dialog> UI)  |
+|   ├── index.html          (3-Column CAD Workspace + Auth/Project <dialog>)   |
 |   ├── css/studio.css      (Dark Mode Theme, CSS Grid, Mobile/Tablet Drawers) |
 |   ├── js/models.js        (16 PBR 3D Builders, 10 Presets, Dispose Guards)   |
 |   ├── js/room.js          (RoomShellBuilder: Inward Cutaway Walls + 5 Kits)  |
 |   ├── js/assistant.js     (Offline Rule-Based Spatial & Interior Advisor)    |
 |   ├── js/ar.js            (WebXR immersive-ar Hit-Test + Honest Fallback)    |
-|   └── js/editor.js        (Orbit/Transform Gizmos, Undo/Redo, GLTF I/O, API) |
+|   └── js/editor.js        (Auth Session Sync, Orbit/Transform, GLTF, Undo)   |
 +--------------------------------------+---------------------------------------+
-                                       | HTTP / JSON / Multipart Binary
+                                       | HTTP / JSON / HttpOnly Cookie / Bearer
                                        v
 +------------------------------------------------------------------------------+
 |                       JAVA SERVLET & CONTROLLER LAYER                        |
 |   backend-servlet/src/main/java/com/arstudio/servlet/                        |
-|   ├── EmbeddedServletServer.java  (HTTP/Static + Origin-Checked CORS)        |
-|   ├── SceneServlet.java           (GET / POST / PUT / DELETE /api/scenes)    |
-|   ├── ProjectServlet.java         (GET / POST / PUT / DELETE + Duplicate)    |
-|   ├── VersionServlet.java         (Snapshots & Point-in-Time Restore)        |
-|   ├── AssetServlet.java           (GLB Magic-Byte / GLTF Upload Validation)  |
+|   ├── EmbeddedServletServer.java  (HTTP/Static + Loopback CORS + Cookies)    |
+|   ├── AuthServlet.java            (PBKDF2 Register/Login/Logout, 429 Limit)  |
+|   ├── SceneServlet.java           (GET / POST / PUT / DELETE + 403 Guard)    |
+|   ├── ProjectServlet.java         (Owner-Scoped CRUD + Duplicate + 403)      |
+|   ├── VersionServlet.java         (Snapshots & GET Retrieval + 403 Guard)    |
+|   ├── AssetServlet.java           (GLB Magic-Byte / Strict GLTF + 403 Guard) |
 |   ├── ObjectCatalogServlet.java   (16-Model Catalog + Category/Search)       |
-|   └── HealthServlet.java          (Diagnostics & Storage Engine Status)      |
+|   └── HealthServlet.java          (Diagnostics & SQLite-JDBC Engine Status)  |
 +--------------------------------------+---------------------------------------+
                                        | SceneRepository Interface + JDBC/Store
                                        v
 +------------------------------------------------------------------------------+
 |                        DATABASE & PERSISTENCE LAYER                          |
 |   backend-servlet/src/main/java/com/arstudio/backend/db/                     |
-|   ├── DatabaseManager.java        (Schema v2 Migrations, ACID Transactions)  |
+|   ├── DatabaseManager.java        (Schema v3 Transactional Migrations,       |
+|   │                                VACUUM INTO Backups, PRAGMA foreign_keys) |
+|   ├── AuthUtil.java               (PBKDF2WithHmacSHA256 + SHA-256 Tokens)     |
 |   └── Entities: User, Project, Scene, PlacedObject, CatalogObject,           |
 |                 Asset, ProjectVersion                                        |
-|   Backing Store: SQLite JDBC (ar_studio_backend.db) + Atomic File Fallback   |
+|   Backing Store: sqlite-jdbc-3.45.3.0.jar (SQLite) + Disk Fallback (.store)  |
 +------------------------------------------------------------------------------+
 ```
 

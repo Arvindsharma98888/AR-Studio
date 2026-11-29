@@ -3,7 +3,7 @@
 [![Java](https://img.shields.io/badge/Backend-Java_17%2B_%2F_Jakarta_Servlet_6.0-orange.svg)](https://jakarta.ee/)
 [![Three.js](https://img.shields.io/badge/3D_Engine-Three.js_WebGL_%2B_GLTF_%2B_WebXR-cyan.svg)](https://threejs.org/)
 [![Database](https://img.shields.io/badge/Database-SQLite--JDBC_8--Table_Schema_v3-blue.svg)](docs/DATABASE_DESIGN.md)
-[![Tests](https://img.shields.io/badge/Verified-16_Java_(SQLite_%2B_Store)_%2B_15_Playwright_Passed-brightgreen.svg)](docs/TESTING_REPORT.md)
+[![Tests](https://img.shields.io/badge/Verified-17_Java_(SQLite_%2B_Store)_%2B_15_Playwright_Passed-brightgreen.svg)](docs/TESTING_REPORT.md)
 
 ---
 
@@ -81,9 +81,9 @@ cd backend-servlet
 ```
 Then open **http://localhost:8080** in your browser.
 
-### Run the 15 Automated Java Backend Tests
+### Run the 17 Automated Java Backend Tests (SQLite-JDBC & Fallback)
 ```powershell
 cd backend-servlet
 .\run-tests.ps1
 ```
-Expected result: `Summary: 15 passed, 0 failed`. Full Java + Playwright E2E details and device testing notes are documented in [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md).
+Expected result: `Summary: 17 passed, 0 failed`. Full Java, SQLite-JDBC, Auth, Playwright E2E details and physical-device notes are documented in [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md) and [docs/FINAL_PRODUCTION_AUDIT.md](docs/FINAL_PRODUCTION_AUDIT.md).
