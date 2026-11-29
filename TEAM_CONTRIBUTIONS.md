@@ -1,17 +1,27 @@
 # Teamwork & Collaboration — AR Studio (Review 2)
 
-This document records module ownership, engineering responsibilities, and collaborative integration across the **AR Studio** team for **Project Review 2**.
+This document defines the module assignments, integration interfaces, testing duties, and Git collaboration workflow for the **AR-Studio** Review 2 submission.
 
-## Team Roster & Module Ownership
+> **Transparency Note:** GitHub repository history (`Arvindsharma98888/AR-Studio`) currently reflects commits pushed primarily from the primary repository account. Individual teammate commit/branch verification lines below include clear status markers so faculty reviewers can verify actual GitHub activity without fabricated claims.
 
-| Member | Primary Role | Owned Modules & Files | Review 2 Deliverables |
-| :--- | :--- | :--- | :--- |
-| **Aditya Raj** | Lead Research & AR Architecture | `app/src/main/java/com/arstudio/ar/`, `model/geometry/`, `ArActivity.java` | Fixed ARCore `requestInstall()` flow, wired `ARGeometry` volume readout, added compound sub-node tap forwarding |
-| **Abhishek Kumar** | Database Design & Java Servlets | `com.arstudio.db.*`, `backend-servlet/src/main/java/com/arstudio/servlet/*`, `backend/db/*` | Enabled SQLite `FOREIGN KEY` cascade, wired `SceneDaoImpl` save/restore to `ArActivity`, built `SceneServlet`, `ObjectCatalogServlet`, `HealthServlet` |
-| **Arvind Sharma** | Computer Vision, Testing & Web-AR | `backend-servlet/src/test/...`, `app/src/test/...`, `web-ar/` | Built automated `Review2TestSuite` & JUnit tests, fixed `web-ar/server.js` dynamic LAN/health API, maintained GitHub repo |
-| **Ankit Chauhan** | UI/UX, iOS ARKit & System Integration | `app/src/main/res/layout/`, `ios-client/`, `backend-servlet/src/main/webapp/index.html` | Added responsive Servlet Web Console, Save/Load AR HUD controls, fixed iOS camera permission race, 1-finger pan, and HUD touch isolation |
+## 1. Team Members & Module Assignments
 
-## Integration Workflow
-1. **Shared Schema Contract:** Both the Android SQLite database (`AppDatabaseHelper`) and the Java Servlet backend (`DatabaseManager`) share identical `scenes` and `placed_objects` relational tables (`1:N` Foreign Key with `ON DELETE CASCADE`).
-2. **Code Standards & Testing:** All new Servlet and Geometry classes include Javadoc comments, custom checked exceptions (`DatabaseOperationException`, `BackendDatabaseException`, `SurfaceNotDetectedException`), and automated verification via `backend-servlet/run-tests.ps1`.
-3. **Cross-Platform Parity:** Android (ARCore + Sceneform), iOS (ARKit + SceneKit), Web-AR (Three.js + USDZ), and Java Servlet Web Console share the same 6 procedural 3D models (`CUBE`, `SPHERE`, `CYLINDER`, `CHAIR`, `TABLE`, `PLANT`).
+| Team Member | Assigned Role | Primary Modules | Integration & Testing Responsibilities | GitHub Commit Evidence |
+| :--- | :--- | :--- | :--- | :--- |
+| **Aditya Raj** | Lead AR Architecture & 3D Geometry | `app/.../ar/`, `app/.../model/geometry/`, `backend-servlet/.../js/models.js` | Maintain OOP `ARGeometry` hierarchy (`PrimitiveGeometry`, `CompoundGeometry`), 7 procedural 3D meshes, and ARCore/WebXR spatial placement | `[Pending teammate fork/PR attribution on GitHub]` |
+| **Abhishek Kumar** | Database Design & Java Servlets | `app/.../db/`, `backend-servlet/.../db/`, `backend-servlet/.../servlet/` | Design 3-table schema (`scenes`, `scene_objects`, `object_catalog`), SQLite foreign keys, JDBC transactions, and `SceneServlet` (`GET`/`POST`/`PUT`/`DELETE`) | `[Pending teammate fork/PR attribution on GitHub]` |
+| **Arvind Sharma** | Full-Stack Integration, QA Testing & Repo Lead | `backend-servlet/src/test/`, `app/src/test/`, `web-ar/`, `README.md` | Integrate frontend Three.js editor with Java Servlets, maintain `Review2TestSuite` & Playwright E2E acceptance suite, manage repository releases | Active repository maintainer (`Arvindsharma98888`, `main` branch commits) |
+| **Ankit Chauhan** | UI/UX Design, Responsive CSS & iOS ARKit | `backend-servlet/.../webapp/css/studio.css`, `index.html`, `ios-client/` | Build 4-zone dark CAD editor layout, mobile responsive drawers, accessible `<dialog>` workflows, and iOS `ARViewController` fixes | `[Pending teammate fork/PR attribution on GitHub]` |
+
+## 2. Collaborative Integration Architecture
+1. **Shared Schema Contract:** Both the Android SQLite database (`AppDatabaseHelper`) and the Java Servlet backend (`DatabaseManager`) enforce relational `FOREIGN KEY ... ON DELETE CASCADE` integrity for scenes and 3D object transforms.
+2. **API Contract Between Frontend & Backend:** The Three.js editor (`js/editor.js`) communicates exclusively through documented JSON endpoints (`/api/health`, `/api/objects`, `/api/scenes`), keeping frontend UI cleanly decoupled from Java persistence logic.
+3. **Quality Gates:** Every code change is verified against `backend-servlet/run-tests.ps1` (Java Servlet/DB/OOP suite) and browser E2E acceptance checks before pushing to `main`.
+
+## 3. Recommended Git Collaboration Strategy
+- **Branching Model:** `main` (protected release branch) <- `feature/<member>-<module>` branches merged via Pull Requests.
+- **Commit Convention:** `<module>: <concise change summary>` (e.g., `servlet: add PUT /api/scenes transactional update`, `ui: wire TransformControls gizmo and inspector`).
+- **Pre-Push Verification Checklist:**
+  1. Run `.\run-tests.ps1` inside `backend-servlet/`.
+  2. Verify browser 3D viewport Save -> Server Restart -> Load -> Delete flow.
+  3. Confirm zero secrets, tokens, or local machine credentials are staged.

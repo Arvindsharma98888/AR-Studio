@@ -13,7 +13,8 @@ import java.io.IOException;
 import java.io.PrintWriter;
 
 /**
- * Health and diagnostics Servlet reporting backend service, storage engine, and scene count.
+ * Health and diagnostics Servlet reporting backend service status,
+ * active storage engine, saved scene count, and catalog entry count.
  */
 @WebServlet(name = "HealthServlet", urlPatterns = {"/api/health"})
 public class HealthServlet extends HttpServlet {
@@ -36,10 +37,12 @@ public class HealthServlet extends HttpServlet {
 
         try (PrintWriter out = resp.getWriter()) {
             int count = repository.count();
+            int catalogCount = repository.listCatalog().size();
             resp.setStatus(HttpServletResponse.SC_OK);
             out.write("{\"status\":\"healthy\",\"service\":\"ARStudio-Servlet\",\"storageEngine\":\""
                     + JsonUtil.escape(repository.getStorageEngineName())
-                    + "\",\"savedScenes\":" + count + "}");
+                    + "\",\"savedScenes\":" + count
+                    + ",\"catalogObjects\":" + catalogCount + "}");
         } catch (BackendDatabaseException e) {
             resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
             resp.getWriter().write("{\"status\":\"degraded\",\"error\":\"" + JsonUtil.escape(e.getMessage()) + "\"}");

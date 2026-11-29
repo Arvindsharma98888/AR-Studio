@@ -26,7 +26,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Lightweight standalone Servlet runner using JDK's built-in HttpServer so reviewers
- * can run and test AR Studio Servlets immediately without needing external Tomcat setup.
+ * can run and test AR Studio Servlets (GET, POST, PUT, DELETE) and ES module assets immediately.
  */
 public class EmbeddedServletServer {
 
@@ -68,7 +68,7 @@ public class EmbeddedServletServer {
     private void dispatchToServlet(HttpExchange exchange, HttpServlet servlet) throws IOException {
         if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
             exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
-            exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+            exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
             exchange.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type");
             exchange.sendResponseHeaders(204, -1);
             return;
@@ -163,11 +163,24 @@ public class EmbeddedServletServer {
             return;
         }
         byte[] content = Files.readAllBytes(target);
-        exchange.getResponseHeaders().set("Content-Type", "text/html; charset=UTF-8");
+        exchange.getResponseHeaders().set("Content-Type", resolveMimeType(target));
+        exchange.getResponseHeaders().set("Cache-Control", "no-cache");
         exchange.sendResponseHeaders(200, content.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(content);
         }
+    }
+
+    private String resolveMimeType(Path file) {
+        String name = file.getFileName().toString().toLowerCase();
+        if (name.endsWith(".html")) return "text/html; charset=UTF-8";
+        if (name.endsWith(".js") || name.endsWith(".mjs")) return "text/javascript; charset=UTF-8";
+        if (name.endsWith(".css")) return "text/css; charset=UTF-8";
+        if (name.endsWith(".json")) return "application/json; charset=UTF-8";
+        if (name.endsWith(".svg")) return "image/svg+xml";
+        if (name.endsWith(".png")) return "image/png";
+        if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+        return "application/octet-stream";
     }
 
     private Map<String, String> parseQueryParams(String rawQuery) {
@@ -193,6 +206,6 @@ public class EmbeddedServletServer {
         EmbeddedServletServer server = new EmbeddedServletServer(port, webRoot.toAbsolutePath());
         server.start();
         System.out.println("AR Studio Servlet Server running at http://localhost:" + port);
-        System.out.println("Endpoints: /api/health | /api/objects | /api/scenes");
+        System.out.println("Endpoints: /api/health | /api/objects | /api/scenes (GET, POST, PUT, DELETE)");
     }
 }

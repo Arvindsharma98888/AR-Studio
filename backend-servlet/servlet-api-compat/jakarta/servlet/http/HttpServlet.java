@@ -14,6 +14,10 @@ public abstract class HttpServlet {
         resp.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
     }
 
+    protected void doPut(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        resp.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+    }
+
     protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         resp.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
     }
@@ -24,6 +28,8 @@ public abstract class HttpServlet {
             doGet(req, resp);
         } else if ("POST".equalsIgnoreCase(method)) {
             doPost(req, resp);
+        } else if ("PUT".equalsIgnoreCase(method)) {
+            doPut(req, resp);
         } else if ("DELETE".equalsIgnoreCase(method)) {
             doDelete(req, resp);
         } else {
