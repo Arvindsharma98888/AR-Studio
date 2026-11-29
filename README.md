@@ -2,8 +2,8 @@
 
 [![Java](https://img.shields.io/badge/Backend-Java_17%2B_%2F_Jakarta_Servlet_6.0-orange.svg)](https://jakarta.ee/)
 [![Three.js](https://img.shields.io/badge/3D_Engine-Three.js_WebGL_%2B_GLTF_%2B_WebXR-cyan.svg)](https://threejs.org/)
-[![Database](https://img.shields.io/badge/Database-7--Table_Normalized_Schema_v2-blue.svg)](docs/DATABASE_DESIGN.md)
-[![Tests](https://img.shields.io/badge/Verified-15_Java_%2B_15_Playwright_E2E_Passed-brightgreen.svg)](docs/TESTING_REPORT.md)
+[![Database](https://img.shields.io/badge/Database-SQLite--JDBC_8--Table_Schema_v3-blue.svg)](docs/DATABASE_DESIGN.md)
+[![Tests](https://img.shields.io/badge/Verified-16_Java_(SQLite_%2B_Store)_%2B_15_Playwright_Passed-brightgreen.svg)](docs/TESTING_REPORT.md)
 
 ---
 
@@ -36,8 +36,8 @@
 | Layer | Implementation |
 | :--- | :--- |
 | **Frontend 3D Engine** | HTML5, Modern CSS3 (`color-scheme: dark`, CSS Grid, native `<dialog>`), ES Modules, vendored Three.js v0.186.1 (`WebGLRenderer`, `OrbitControls`, `TransformControls`, `GLTFLoader`, `GLTFExporter`), WebXR API |
-| **Java Servlet Layer** | Java 17+ / JDK 26, Jakarta Servlet 6.0 API, `EmbeddedServletServer`, 6 REST Servlets (`SceneServlet`, `ProjectServlet`, `VersionServlet`, `AssetServlet`, `ObjectCatalogServlet`, `HealthServlet`), origin-checked CORS, payload validation |
-| **Database Layer** | Normalized **Schema v2 (7 tables)**: `users`, `projects`, `scenes`, `scene_objects`, `object_catalog`, `assets`, `project_versions` with `ON DELETE CASCADE`, SQLite JDBC + atomic disk-backed relational engine (`DatabaseManager.java`) |
+| **Java Servlet Layer** | Java 17+ / JDK 26, Jakarta Servlet 6.0 API, `EmbeddedServletServer`, 7 REST Servlets (`AuthServlet`, `SceneServlet`, `ProjectServlet`, `VersionServlet`, `AssetServlet`, `ObjectCatalogServlet`, `HealthServlet`), PBKDF2 + HttpOnly session auth, ownership isolation |
+| **Database Layer** | Normalized **Schema v3 (8 tables)**: `users`, `sessions`, `projects`, `scenes`, `scene_objects`, `object_catalog`, `assets`, `project_versions` with `ON DELETE CASCADE`, `sqlite-jdbc-3.45.3.0.jar` + disk relational fallback (`DatabaseManager.java`) |
 | **Mobile Companions** | Android Java ARCore + SQLite (`app/`), iOS Swift ARKit (`ios-client/`), Safari Quick Look companion (`web-ar/`) |
 
 ---

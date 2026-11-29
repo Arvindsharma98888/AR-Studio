@@ -52,13 +52,15 @@ class ARStudioEditor {
     this.gltfLoader = new GLTFLoader();
     this.gltfExporter = new GLTFExporter();
 
+    this.currentUser = null;
+    this.authMode = 'login';
     this.initThree();
     this.initAR();
     this.bindUI();
     this.bindKeyboard();
     this.loadHealth();
     this.loadCatalog();
-    this.loadCustomAssets();
+    this.checkAuthSession();
     this.pushUndoState();
   }
 
@@ -1633,6 +1635,131 @@ class ARStudioEditor {
         document.querySelectorAll('[data-mobile-view]').forEach((b) => b.classList.toggle('active-tool', b === btn));
       };
     });
+
+    // Authentication Modal Bindings
+    const authDlg = document.getElementById('authDialog');
+    const authErr = document.getElementById('authErrorMsg');
+    const setAuthMode = (mode) => {
+      this.authMode = mode;
+      document.getElementById('authTabLogin').classList.toggle('active-tool', mode === 'login');
+      document.getElementById('authTabRegister').classList.toggle('active-tool', mode === 'register');
+      document.getElementById('authDisplayRow').style.display = mode === 'register' ? 'block' : 'none';
+      document.getElementById('btnAuthSubmit').textContent = mode === 'register' ? 'Create Account' : 'Sign In';
+      document.getElementById('authDialogTitle').textContent = mode === 'register' ? 'Create AR Studio Account' : 'Sign In to AR Studio';
+      authErr.textContent = '';
+    };
+    document.getElementById('authTabLogin').onclick = () => setAuthMode('login');
+    document.getElementById('authTabRegister').onclick = () => setAuthMode('register');
+    document.getElementById('btnAuthAccount').onclick = () => {
+      authErr.textContent = '';
+      document.getElementById('btnLogout').style.display = this.currentUser ? 'inline-flex' : 'none';
+      authDlg.showModal();
+    };
+    document.getElementById('btnDemoLogin').onclick = async () => {
+      document.getElementById('authUsername').value = 'arstudio-team';
+      document.getElementById('authPassword').value = 'Demo@1234';
+      setAuthMode('login');
+      await this.submitAuth('login', 'arstudio-team', 'Demo@1234', '');
+    };
+    document.getElementById('btnLogout').onclick = async () => {
+      await fetch('/api/auth?action=logout', { method: 'POST', credentials: 'same-origin' });
+      this.currentUser = null;
+      this.activeProjectId = null;
+      this.activeSceneId = null;
+      this.activeProjectName = 'No Active Project';
+      document.getElementById('activeProjectLabel').textContent = 'Sign In Required';
+      this.updateAuthUI();
+      authDlg.close();
+      this.setStatus('Signed out.', 'info');
+    };
+    document.getElementById('authForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await this.submitAuth(
+        this.authMode,
+        document.getElementById('authUsername').value.trim(),
+        document.getElementById('authPassword').value,
+        document.getElementById('authDisplayName').value.trim()
+      );
+    });
+  }
+
+  async syncActiveProjectAndAssets() {
+    const projRes = await fetch('/api/projects', { credentials: 'same-origin' });
+    if (projRes.ok) {
+      const projData = await projRes.json();
+      if (projData.projects?.length) {
+        const ownsCurrent = projData.projects.some((p) => p.id === this.activeProjectId);
+        const chosen = ownsCurrent
+          ? projData.projects.find((p) => p.id === this.activeProjectId)
+          : projData.projects[0];
+        this.activeProjectId = chosen.id;
+        this.activeProjectName = chosen.projectName;
+        this.activeSceneId = null;
+        document.getElementById('activeProjectLabel').textContent = `${this.activeProjectName} • ${this.activeSceneName}`;
+        await this.loadCustomAssets();
+      }
+    }
+  }
+
+  async checkAuthSession() {
+    try {
+      const res = await fetch('/api/auth?passive=1', { credentials: 'same-origin' });
+      const data = await res.json();
+      if (data.authenticated && data.user) {
+        this.currentUser = data.user;
+        this.updateAuthUI();
+        await this.syncActiveProjectAndAssets();
+      } else {
+        this.currentUser = null;
+        this.updateAuthUI();
+        document.getElementById('authDialog').showModal();
+      }
+    } catch {
+      this.currentUser = null;
+      this.updateAuthUI();
+    }
+  }
+
+  async submitAuth(action, username, password, displayName) {
+    const authErr = document.getElementById('authErrorMsg');
+    authErr.textContent = '';
+    try {
+      const res = await fetch(`/api/auth?action=${action}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, displayName })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        authErr.textContent = data.error || 'Authentication failed';
+        return false;
+      }
+      this.currentUser = data.user;
+      this.updateAuthUI();
+      const dlg = document.getElementById('authDialog');
+      if (dlg.open) dlg.close();
+      await this.syncActiveProjectAndAssets();
+      this.setStatus(`Signed in as ${this.currentUser.displayName}`, 'success');
+      return true;
+    } catch (err) {
+      authErr.textContent = err.message || 'Network error';
+      return false;
+    }
+  }
+
+  updateAuthUI() {
+    const btn = document.getElementById('btnAuthAccount');
+    const logoutBtn = document.getElementById('btnLogout');
+    if (this.currentUser) {
+      btn.textContent = `@${this.currentUser.username}`;
+      btn.classList.add('active-tool');
+      logoutBtn.style.display = 'inline-flex';
+    } else {
+      btn.textContent = 'Sign In';
+      btn.classList.remove('active-tool');
+      logoutBtn.style.display = 'none';
+    }
   }
 
   bindKeyboard() {

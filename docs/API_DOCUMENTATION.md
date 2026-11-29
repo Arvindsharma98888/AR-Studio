@@ -1,6 +1,12 @@
 # REST API Documentation — AR-Studio Java Servlets
 
-All endpoints are served by Java `HttpServlet` implementations mapped in `WEB-INF/web.xml` and `EmbeddedServletServer.java` on `http://localhost:8080` (configurable port).
+All endpoints are served by Java `HttpServlet` implementations mapped in `WEB-INF/web.xml` and `EmbeddedServletServer.java` on `http://localhost:8080` (configurable port). Protected workspace routes (`/api/projects`, `/api/scenes`, `/api/versions`, `/api/assets`) require a valid authenticated session (`AR_SESSION` HttpOnly cookie or `Authorization: Bearer <token>` header).
+
+## 0. Authentication (`/api/auth`) — `AuthServlet`
+- **`GET /api/auth`** — Returns `200 OK` `{ authenticated: true, user: {...} }` when signed in, or `401 Unauthorized` when unauthenticated (`?passive=1` returns `200 { authenticated: false }` for clean browser startup checks).
+- **`POST /api/auth?action=register`** — Validates username (`3-40` chars), hashes password with `PBKDF2WithHmacSHA256` (16-byte salt, 65,536 iterations), provisions a starter workspace project, issues HttpOnly `AR_SESSION` cookie + bearer token (`201 Created`; `409 Conflict` if username exists).
+- **`POST /api/auth?action=login`** — Verifies PBKDF2 password hash (`200 OK` + session cookie/token, or `401 Unauthorized`).
+- **`POST /api/auth?action=logout`** — Deletes stored SHA-256 session hash and expires `AR_SESSION` cookie (`200 OK`).
 
 ## 1. Health Endpoint (`/api/health`) — `HealthServlet`
 - **`GET /api/health`**
@@ -40,7 +46,8 @@ All endpoints are served by Java `HttpServlet` implementations mapped in `WEB-IN
 - **`DELETE /api/assets?id={assetId}`** — Delete asset metadata and stored file.
 
 ## 7. Security & Request Validation Rules
+- **Authentication & Project Ownership Isolation:** Protected Servlets (`/api/projects`, `/api/scenes`, `/api/versions`, `/api/assets`) return `401 Unauthorized` without a valid session token and `403 Forbidden` if a caller attempts to read, modify, duplicate, or delete a project/scene/version/asset owned by another user (`project.userId != caller.id`).
+- Passwords hashed with `PBKDF2WithHmacSHA256` + `SecureRandom` 16-byte salts; session tokens stored hashed (`SHA-256`) inside `sessions` with expiry timestamps.
 - Request JSON body size cap: `5 MB` in `ServletSupport.java` (accommodating `3 MB` Base64-encoded binary assets); decoded asset binary cap: `3 MB`.
 - Malformed JSON, corrupt GLB/GLTF payloads, or invalid `#RRGGBB` hex colors return structured `400 Bad Request` JSON (`{"error":"..."}`).
 - CORS headers restrict cross-origin calls to loopback development origins (`localhost`, `127.0.0.1`).
-- **Authentication Scope Note:** The Review 2 server is a single-workspace collaborative prototype (`user_id = 1`); multi-user login, session tokens, and per-user authorization checks are not yet implemented.

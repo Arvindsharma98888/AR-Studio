@@ -54,6 +54,8 @@
         <button id="btnSaveScene" type="button" class="btn-emerald" title="Save Scene (Ctrl+S)">Save</button>
         <button id="btnLoadScene" type="button" class="btn-primary">Load</button>
         <button id="btnEnterAr" type="button" class="btn-amber">AR Mode</button>
+        <span class="toolbar-divider"></span>
+        <button id="btnAuthAccount" type="button" title="Account Sign In / Sign Out">Sign In</button>
       </div>
     </header>
 
@@ -461,6 +463,38 @@
     <p style="font-size:0.76rem; color:var(--text-muted); line-height:1.45;">
       Note: AR-Studio does not fake spatial surface tracking using a plain webcam backdrop. For live WebXR hit-testing, open on an ARCore-supported Android phone in Chrome over <strong>HTTPS</strong> or <strong>localhost</strong> (via ADB port forwarding), or run the native Android APK.
     </p>
+  </dialog>
+
+  <!-- Authentication Dialog -->
+  <dialog id="authDialog" aria-labelledby="authDialogTitle">
+    <div class="dialog-header">
+      <h1 id="authDialogTitle">Sign In to AR Studio</h1>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </div>
+    <div style="display:flex; gap:6px; margin-bottom:10px;">
+      <button id="authTabLogin" type="button" class="active-tool" style="flex:1;">Sign In</button>
+      <button id="authTabRegister" type="button" style="flex:1;">Create Account</button>
+    </div>
+    <form id="authForm">
+      <div class="field-group">
+        <label for="authUsername">Username</label>
+        <input id="authUsername" type="text" required autocomplete="username" placeholder="e.g. arstudio-team" />
+      </div>
+      <div id="authDisplayRow" class="field-group" style="display:none;">
+        <label for="authDisplayName">Display Name</label>
+        <input id="authDisplayName" type="text" autocomplete="name" placeholder="e.g. Aditya Raj" />
+      </div>
+      <div class="field-group">
+        <label for="authPassword">Password (min 6 chars)</label>
+        <input id="authPassword" type="password" required minlength="6" autocomplete="current-password" placeholder="Enter password" />
+      </div>
+      <p id="authErrorMsg" role="alert" style="color:#f87171; font-size:0.78rem; min-height:18px; margin:6px 0;"></p>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <button id="btnAuthSubmit" type="submit" class="btn-primary">Sign In</button>
+        <button id="btnDemoLogin" type="button" class="btn-emerald">Sign In as Demo Team (arstudio-team)</button>
+        <button id="btnLogout" type="button" class="btn-danger" style="display:none;">Sign Out</button>
+      </div>
+    </form>
   </dialog>
 
   <script type="module" src="/js/editor.js"></script>

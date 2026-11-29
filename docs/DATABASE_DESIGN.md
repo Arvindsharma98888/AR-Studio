@@ -1,10 +1,10 @@
-# Database Design & Connectivity — AR-Studio (Schema v2)
+# Database Design & Connectivity — AR-Studio (Schema v3)
 
-## 1. Relational Schema v2 Overview
+## 1. Relational Schema v3 Overview
 
-`DatabaseManager.java` (`backend-servlet/src/main/java/com/arstudio/backend/db/DatabaseManager.java`) implements a **7-table relational schema** (`PRAGMA foreign_keys = ON`, `PRAGMA user_version = 2`) with `ON DELETE CASCADE` referential integrity, prepared SQL statements, and ACID transactions.
+`DatabaseManager.java` (`backend-servlet/src/main/java/com/arstudio/backend/db/DatabaseManager.java`) implements an **8-table normalized relational schema** (`PRAGMA foreign_keys = ON`, `PRAGMA user_version = 3`) with `ON DELETE CASCADE` referential integrity, prepared SQL statements, and ACID transactions.
 
-When executing in offline/restricted environments without the optional `sqlite-jdbc` JAR on the classpath, `DatabaseManager` automatically engages its disk-backed relational engine (`ar_studio_backend.db.store`) while enforcing identical foreign-key cascades, unique constraints, and non-destructive v1-to-v2 store migrations.
+When executing with `sqlite-jdbc-3.45.3.0.jar` (`run-server.ps1` / `run-tests.ps1`), the live `SQLite-JDBC` driver backs all 8 tables (`users`, `sessions`, `projects`, `scenes`, `scene_objects`, `object_catalog`, `assets`, `project_versions`) and auto-imports any pre-existing `.store` data cleanly. In offline fallback mode without JDBC, `FileBacked-RelationalStore` enforces matching foreign-key checks and cascades.
 
 ## 2. Entity-Relationship (ER) Diagram
 
@@ -104,12 +104,9 @@ erDiagram
 
 ## 3. Normalized Table Definitions
 
-### 3.1 `users`
-- `id` `INTEGER PRIMARY KEY AUTOINCREMENT`
-- `username` `TEXT NOT NULL UNIQUE`
-- `display_name` `TEXT NOT NULL`
-- `role` `TEXT NOT NULL DEFAULT 'Designer'`
-- `created_at` `INTEGER NOT NULL`
+### 3.1 `users` & `sessions`
+- **`users`:** `id` `INTEGER PRIMARY KEY`, `username` `UNIQUE`, `display_name`, `role`, `password_hash` (PBKDF2WithHmacSHA256), `created_at`
+- **`sessions`:** `token_hash` `TEXT PRIMARY KEY` (SHA-256 of session cookie/bearer token), `user_id` (`FK -> users(id) ON DELETE CASCADE`), `expires_at`, `created_at`
 
 ### 3.2 `projects`
 - `id` `INTEGER PRIMARY KEY AUTOINCREMENT`
