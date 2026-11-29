@@ -3,7 +3,9 @@ package com.arstudio.servlet;
 import com.arstudio.backend.db.AssetEntity;
 import com.arstudio.backend.db.BackendDatabaseException;
 import com.arstudio.backend.db.DatabaseManager;
+import com.arstudio.backend.db.ProjectEntity;
 import com.arstudio.backend.db.SceneRepository;
+import com.arstudio.backend.db.UserEntity;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -41,6 +43,9 @@ public class AssetServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         String downloadIdParam = req.getParameter("downloadId");
         if (downloadIdParam == null || downloadIdParam.isBlank()) {
             downloadIdParam = req.getParameter("id");
@@ -48,7 +53,6 @@ public class AssetServlet extends HttpServlet {
         if (downloadIdParam != null && !downloadIdParam.isBlank()) {
             long id = ServletSupport.parsePositiveId(downloadIdParam);
             if (id <= 0) {
-                ServletSupport.configureJsonHeaders(resp);
                 resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 resp.getWriter().write("{\"error\":\"Invalid asset id\"}");
                 return;
@@ -56,21 +60,18 @@ public class AssetServlet extends HttpServlet {
             try {
                 AssetEntity asset = repository.findAssetById(id);
                 if (asset == null) {
-                    ServletSupport.configureJsonHeaders(resp);
                     resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
                     resp.getWriter().write("{\"error\":\"Asset not found\"}");
                     return;
                 }
+                if (ServletSupport.requireOwnedProject(asset.getProjectId(), caller, resp, repository) == null) return;
                 Path file = Path.of(asset.getStoragePath()).toAbsolutePath().normalize();
                 if (!file.startsWith(uploadDir) || !Files.exists(file)) {
-                    ServletSupport.configureJsonHeaders(resp);
                     resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
                     resp.getWriter().write("{\"error\":\"Stored asset file missing\"}");
                     return;
                 }
                 String payload = Files.readString(file, StandardCharsets.UTF_8);
-                resp.setContentType("application/json");
-                resp.setCharacterEncoding("UTF-8");
                 resp.setStatus(HttpServletResponse.SC_OK);
                 resp.getWriter().write("{\"id\":" + asset.getId()
                         + ",\"assetName\":\"" + JsonUtil.escape(asset.getAssetName())
@@ -79,19 +80,27 @@ public class AssetServlet extends HttpServlet {
                         + "\",\"dataBase64\":\"" + payload + "\"}");
                 return;
             } catch (BackendDatabaseException e) {
-                ServletSupport.configureJsonHeaders(resp);
                 resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
                 resp.getWriter().write("{\"error\":\"Internal asset error\"}");
                 return;
             }
         }
 
-        ServletSupport.configureJsonHeaders(resp);
         String projParam = req.getParameter("projectId");
         long pid = (projParam != null && !projParam.isBlank()) ? ServletSupport.parsePositiveId(projParam) : 0L;
         try (PrintWriter out = resp.getWriter()) {
-            resp.setStatus(HttpServletResponse.SC_OK);
-            out.write(JsonUtil.assetsToJson(repository.listAssets(pid)));
+            if (pid > 0) {
+                if (ServletSupport.requireOwnedProject(pid, caller, resp, repository) == null) return;
+                resp.setStatus(HttpServletResponse.SC_OK);
+                out.write(JsonUtil.assetsToJson(repository.listAssets(pid)));
+            } else {
+                java.util.List<AssetEntity> owned = new java.util.ArrayList<>();
+                for (ProjectEntity p : repository.listProjectsForUser(caller.getId(), "", "updated")) {
+                    owned.addAll(repository.listAssets(p.getId()));
+                }
+                resp.setStatus(HttpServletResponse.SC_OK);
+                out.write(JsonUtil.assetsToJson(owned));
+            }
         } catch (BackendDatabaseException e) {
             resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
             resp.getWriter().write("{\"error\":\"Internal database error\"}");
@@ -101,10 +110,13 @@ public class AssetServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         try (PrintWriter out = resp.getWriter()) {
             String body = ServletSupport.readBody(req);
             Map<String, Object> root = JsonUtil.parseObject(body);
             long projectId = JsonUtil.getLong(root, "projectId", 1L);
+            if (ServletSupport.requireOwnedProject(projectId, caller, resp, repository) == null) return;
             String assetName = JsonUtil.getString(root, "assetName", "").trim();
             String rawFileName = JsonUtil.getString(root, "fileName", "").trim();
             String dataBase64 = JsonUtil.getString(root, "dataBase64", "").trim();
@@ -169,6 +181,8 @@ public class AssetServlet extends HttpServlet {
     @Override
     protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         long id = ServletSupport.parsePositiveId(req.getParameter("id"));
         try (PrintWriter out = resp.getWriter()) {
             if (id <= 0) {
@@ -177,11 +191,13 @@ public class AssetServlet extends HttpServlet {
                 return;
             }
             AssetEntity asset = repository.findAssetById(id);
-            if (asset == null || !repository.deleteAssetById(id)) {
+            if (asset == null) {
                 resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 out.write("{\"error\":\"Asset not found\"}");
                 return;
             }
+            if (ServletSupport.requireOwnedProject(asset.getProjectId(), caller, resp, repository) == null) return;
+            repository.deleteAssetById(id);
             try {
                 Path file = Path.of(asset.getStoragePath()).toAbsolutePath().normalize();
                 if (file.startsWith(uploadDir)) Files.deleteIfExists(file);

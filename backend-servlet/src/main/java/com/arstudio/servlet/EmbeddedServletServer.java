@@ -19,7 +19,9 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,6 +43,7 @@ public class EmbeddedServletServer {
         this.server.setExecutor(this.executor);
 
         Map<String, HttpServlet> servletRoutes = new HashMap<>();
+        servletRoutes.put("/api/auth", new AuthServlet());
         servletRoutes.put("/api/scenes", new SceneServlet());
         servletRoutes.put("/api/objects", new ObjectCatalogServlet());
         servletRoutes.put("/api/health", new HealthServlet());
@@ -75,7 +78,7 @@ public class EmbeddedServletServer {
                 exchange.getResponseHeaders().add("Access-Control-Allow-Origin", origin);
             }
             exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-            exchange.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type");
+            exchange.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type, Authorization");
             exchange.sendResponseHeaders(204, -1);
             return;
         }
@@ -84,7 +87,7 @@ public class EmbeddedServletServer {
         ByteArrayOutputStream responseBuffer = new ByteArrayOutputStream();
         PrintWriter writer = new PrintWriter(new OutputStreamWriter(responseBuffer, StandardCharsets.UTF_8), true);
         final int[] statusHolder = {HttpServletResponse.SC_OK};
-        final Map<String, String> headers = new HashMap<>();
+        final Map<String, List<String>> headers = new HashMap<>();
 
         HttpServletRequest req = new HttpServletRequest() {
             @Override
@@ -106,6 +109,11 @@ public class EmbeddedServletServer {
             public BufferedReader getReader() {
                 return new BufferedReader(new InputStreamReader(exchange.getRequestBody(), StandardCharsets.UTF_8));
             }
+
+            @Override
+            public String getHeader(String name) {
+                return exchange.getRequestHeaders().getFirst(name);
+            }
         };
 
         HttpServletResponse resp = new HttpServletResponse() {
@@ -116,7 +124,7 @@ public class EmbeddedServletServer {
 
             @Override
             public void setContentType(String type) {
-                headers.put("Content-Type", type);
+                headers.put("Content-Type", new ArrayList<>(List.of(type)));
             }
 
             @Override
@@ -126,7 +134,12 @@ public class EmbeddedServletServer {
 
             @Override
             public void setHeader(String name, String value) {
-                headers.put(name, value);
+                headers.put(name, new ArrayList<>(List.of(value)));
+            }
+
+            @Override
+            public void addHeader(String name, String value) {
+                headers.computeIfAbsent(name, k -> new ArrayList<>()).add(value);
             }
 
             @Override
@@ -144,8 +157,10 @@ public class EmbeddedServletServer {
             writer.flush();
         }
 
-        for (Map.Entry<String, String> h : headers.entrySet()) {
-            exchange.getResponseHeaders().set(h.getKey(), h.getValue());
+        for (Map.Entry<String, List<String>> h : headers.entrySet()) {
+            for (String val : h.getValue()) {
+                exchange.getResponseHeaders().add(h.getKey(), val);
+            }
         }
         byte[] bytes = responseBuffer.toByteArray();
         exchange.sendResponseHeaders(statusHolder[0], bytes.length);

@@ -190,6 +190,16 @@ public final class JsonUtil {
         return sb.toString();
     }
 
+    public static String userToJson(com.arstudio.backend.db.UserEntity u) {
+        return "{"
+                + "\"id\":" + u.getId() + ","
+                + "\"username\":\"" + escape(u.getUsername()) + "\","
+                + "\"displayName\":\"" + escape(u.getDisplayName()) + "\","
+                + "\"role\":\"" + escape(u.getRole()) + "\","
+                + "\"createdAt\":" + u.getCreatedAt()
+                + "}";
+    }
+
     @SuppressWarnings("unchecked")
     public static Map<String, Object> parseObject(String json) {
         if (json == null || json.isBlank()) throw new IllegalArgumentException("Empty JSON payload");

@@ -11,6 +11,15 @@
     </welcome-file-list>
 
     <servlet>
+        <servlet-name>AuthServlet</servlet-name>
+        <servlet-class>com.arstudio.servlet.AuthServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>AuthServlet</servlet-name>
+        <url-pattern>/api/auth</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
         <servlet-name>SceneServlet</servlet-name>
         <servlet-class>com.arstudio.servlet.SceneServlet</servlet-class>
     </servlet>

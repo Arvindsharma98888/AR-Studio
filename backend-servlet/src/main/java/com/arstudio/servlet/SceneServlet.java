@@ -3,8 +3,10 @@ package com.arstudio.servlet;
 import com.arstudio.backend.db.BackendDatabaseException;
 import com.arstudio.backend.db.DatabaseManager;
 import com.arstudio.backend.db.PlacedObjectEntity;
+import com.arstudio.backend.db.ProjectEntity;
 import com.arstudio.backend.db.SceneEntity;
 import com.arstudio.backend.db.SceneRepository;
+import com.arstudio.backend.db.UserEntity;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -36,6 +38,8 @@ public class SceneServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         String idParam = req.getParameter("id");
         String projParam = req.getParameter("projectId");
         try (PrintWriter out = resp.getWriter()) {
@@ -52,6 +56,7 @@ public class SceneServlet extends HttpServlet {
                     out.write("{\"error\":\"Scene not found\"}");
                     return;
                 }
+                if (ServletSupport.requireOwnedProject(scene.getProjectId(), caller, resp, repository) == null) return;
                 resp.setStatus(HttpServletResponse.SC_OK);
                 out.write(JsonUtil.sceneToJson(scene));
             } else if (projParam != null && !projParam.isBlank()) {
@@ -61,11 +66,16 @@ public class SceneServlet extends HttpServlet {
                     out.write("{\"error\":\"Invalid projectId\"}");
                     return;
                 }
+                if (ServletSupport.requireOwnedProject(pid, caller, resp, repository) == null) return;
                 resp.setStatus(HttpServletResponse.SC_OK);
                 out.write(JsonUtil.scenesToJson(repository.findByProjectId(pid)));
             } else {
+                List<SceneEntity> owned = new ArrayList<>();
+                for (ProjectEntity p : repository.listProjectsForUser(caller.getId(), "", "updated")) {
+                    owned.addAll(repository.findByProjectId(p.getId()));
+                }
                 resp.setStatus(HttpServletResponse.SC_OK);
-                out.write(JsonUtil.scenesToJson(repository.findAll()));
+                out.write(JsonUtil.scenesToJson(owned));
             }
         } catch (BackendDatabaseException e) {
             System.err.println("[SceneServlet] GET error: " + e.getMessage());
@@ -77,9 +87,13 @@ public class SceneServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         try (PrintWriter out = resp.getWriter()) {
             String body = ServletSupport.readBody(req);
-            SceneEntity saved = repository.saveScene(parseScenePayload(body));
+            SceneEntity parsed = parseScenePayload(body, caller);
+            if (ServletSupport.requireOwnedProject(parsed.getProjectId(), caller, resp, repository) == null) return;
+            SceneEntity saved = repository.saveScene(parsed);
             resp.setStatus(HttpServletResponse.SC_CREATED);
             out.write(JsonUtil.sceneToJson(saved));
         } catch (IllegalArgumentException | BackendDatabaseException e) {
@@ -91,6 +105,8 @@ public class SceneServlet extends HttpServlet {
     @Override
     protected void doPut(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         long id = ServletSupport.parsePositiveId(req.getParameter("id"));
         try (PrintWriter out = resp.getWriter()) {
             if (id <= 0) {
@@ -98,13 +114,17 @@ public class SceneServlet extends HttpServlet {
                 out.write("{\"error\":\"Query parameter 'id' must be a positive integer\"}");
                 return;
             }
-            String body = ServletSupport.readBody(req);
-            SceneEntity updated = repository.updateScene(id, parseScenePayload(body));
-            if (updated == null) {
+            SceneEntity existing = repository.findById(id);
+            if (existing == null) {
                 resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 out.write("{\"error\":\"Scene not found\"}");
                 return;
             }
+            if (ServletSupport.requireOwnedProject(existing.getProjectId(), caller, resp, repository) == null) return;
+            String body = ServletSupport.readBody(req);
+            SceneEntity parsed = parseScenePayload(body, caller);
+            if (ServletSupport.requireOwnedProject(parsed.getProjectId(), caller, resp, repository) == null) return;
+            SceneEntity updated = repository.updateScene(id, parsed);
             resp.setStatus(HttpServletResponse.SC_OK);
             out.write(JsonUtil.sceneToJson(updated));
         } catch (IllegalArgumentException | BackendDatabaseException e) {
@@ -116,6 +136,8 @@ public class SceneServlet extends HttpServlet {
     @Override
     protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         long id = ServletSupport.parsePositiveId(req.getParameter("id"));
         try (PrintWriter out = resp.getWriter()) {
             if (id <= 0) {
@@ -123,11 +145,14 @@ public class SceneServlet extends HttpServlet {
                 out.write("{\"error\":\"Query parameter 'id' must be a positive integer\"}");
                 return;
             }
-            if (!repository.deleteById(id)) {
+            SceneEntity existing = repository.findById(id);
+            if (existing == null) {
                 resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 out.write("{\"error\":\"Scene not found\"}");
                 return;
             }
+            if (ServletSupport.requireOwnedProject(existing.getProjectId(), caller, resp, repository) == null) return;
+            repository.deleteById(id);
             resp.setStatus(HttpServletResponse.SC_OK);
             out.write("{\"deleted\":true,\"id\":" + id + "}");
         } catch (BackendDatabaseException e) {
@@ -138,13 +163,25 @@ public class SceneServlet extends HttpServlet {
     }
 
     @SuppressWarnings("unchecked")
-    private SceneEntity parseScenePayload(String json) {
+    private SceneEntity parseScenePayload(String json, UserEntity caller) throws BackendDatabaseException {
         Map<String, Object> root = JsonUtil.parseObject(json);
         String sceneName = JsonUtil.getString(root, "sceneName", "");
         if (sceneName == null || sceneName.isBlank()) {
             throw new IllegalArgumentException("Field 'sceneName' is required");
         }
-        long projectId = JsonUtil.getLong(root, "projectId", 1L);
+        long projectId = JsonUtil.getLong(root, "projectId", 0L);
+        if (projectId <= 0) {
+            List<ProjectEntity> userProjects = repository.listProjectsForUser(caller.getId(), "", "updated");
+            if (!userProjects.isEmpty()) {
+                projectId = userProjects.get(0).getId();
+            } else {
+                long now = System.currentTimeMillis();
+                ProjectEntity created = repository.saveProject(new ProjectEntity(
+                        0, caller.getId(), caller.getDisplayName() + " Project", "",
+                        6.0f, 5.0f, 3.0f, "#1e293b", "#334155", "", now, now));
+                projectId = created.getId();
+            }
+        }
         String description = JsonUtil.getString(root, "description", "");
         String platform = JsonUtil.getString(root, "platform", "Web-AR");
         String roomConfigJson = JsonUtil.getString(root, "roomConfigJson", "{}");

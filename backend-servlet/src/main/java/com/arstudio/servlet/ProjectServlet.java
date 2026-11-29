@@ -4,6 +4,7 @@ import com.arstudio.backend.db.BackendDatabaseException;
 import com.arstudio.backend.db.DatabaseManager;
 import com.arstudio.backend.db.ProjectEntity;
 import com.arstudio.backend.db.SceneRepository;
+import com.arstudio.backend.db.UserEntity;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -34,6 +35,8 @@ public class ProjectServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         String idParam = req.getParameter("id");
         try (PrintWriter out = resp.getWriter()) {
             if (idParam != null && !idParam.isBlank()) {
@@ -43,19 +46,15 @@ public class ProjectServlet extends HttpServlet {
                     out.write("{\"error\":\"Invalid project id\"}");
                     return;
                 }
-                ProjectEntity proj = repository.findProjectById(id);
-                if (proj == null) {
-                    resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
-                    out.write("{\"error\":\"Project not found\"}");
-                    return;
-                }
+                ProjectEntity proj = ServletSupport.requireOwnedProject(id, caller, resp, repository);
+                if (proj == null) return;
                 resp.setStatus(HttpServletResponse.SC_OK);
                 out.write(JsonUtil.projectToJson(proj));
             } else {
                 String q = req.getParameter("q");
                 String sort = req.getParameter("sort");
                 resp.setStatus(HttpServletResponse.SC_OK);
-                out.write(JsonUtil.projectsToJson(repository.listProjects(q, sort)));
+                out.write(JsonUtil.projectsToJson(repository.listProjectsForUser(caller.getId(), q, sort)));
             }
         } catch (BackendDatabaseException e) {
             System.err.println("[ProjectServlet] GET error: " + e.getMessage());
@@ -67,6 +66,8 @@ public class ProjectServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         String action = req.getParameter("action");
         try (PrintWriter out = resp.getWriter()) {
             if ("duplicate".equalsIgnoreCase(action)) {
@@ -76,18 +77,14 @@ public class ProjectServlet extends HttpServlet {
                     out.write("{\"error\":\"Invalid project id for duplication\"}");
                     return;
                 }
+                if (ServletSupport.requireOwnedProject(id, caller, resp, repository) == null) return;
                 ProjectEntity copy = repository.duplicateProject(id);
-                if (copy == null) {
-                    resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
-                    out.write("{\"error\":\"Project not found\"}");
-                    return;
-                }
                 resp.setStatus(HttpServletResponse.SC_CREATED);
                 out.write(JsonUtil.projectToJson(copy));
                 return;
             }
             String body = ServletSupport.readBody(req);
-            ProjectEntity saved = repository.saveProject(parseProjectPayload(body));
+            ProjectEntity saved = repository.saveProject(parseProjectPayload(body, caller.getId()));
             resp.setStatus(HttpServletResponse.SC_CREATED);
             out.write(JsonUtil.projectToJson(saved));
         } catch (IllegalArgumentException | BackendDatabaseException e) {
@@ -99,6 +96,8 @@ public class ProjectServlet extends HttpServlet {
     @Override
     protected void doPut(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         long id = ServletSupport.parsePositiveId(req.getParameter("id"));
         try (PrintWriter out = resp.getWriter()) {
             if (id <= 0) {
@@ -106,13 +105,9 @@ public class ProjectServlet extends HttpServlet {
                 out.write("{\"error\":\"Query parameter 'id' must be a positive integer\"}");
                 return;
             }
+            if (ServletSupport.requireOwnedProject(id, caller, resp, repository) == null) return;
             String body = ServletSupport.readBody(req);
-            ProjectEntity updated = repository.updateProject(id, parseProjectPayload(body));
-            if (updated == null) {
-                resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
-                out.write("{\"error\":\"Project not found\"}");
-                return;
-            }
+            ProjectEntity updated = repository.updateProject(id, parseProjectPayload(body, caller.getId()));
             resp.setStatus(HttpServletResponse.SC_OK);
             out.write(JsonUtil.projectToJson(updated));
         } catch (IllegalArgumentException | BackendDatabaseException e) {
@@ -124,6 +119,8 @@ public class ProjectServlet extends HttpServlet {
     @Override
     protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         ServletSupport.configureJsonHeaders(resp);
+        UserEntity caller = ServletSupport.requireAuthenticatedUser(req, resp, repository);
+        if (caller == null) return;
         long id = ServletSupport.parsePositiveId(req.getParameter("id"));
         try (PrintWriter out = resp.getWriter()) {
             if (id <= 0) {
@@ -131,11 +128,8 @@ public class ProjectServlet extends HttpServlet {
                 out.write("{\"error\":\"Query parameter 'id' must be a positive integer\"}");
                 return;
             }
-            if (!repository.deleteProjectById(id)) {
-                resp.setStatus(HttpServletResponse.SC_NOT_FOUND);
-                out.write("{\"error\":\"Project not found\"}");
-                return;
-            }
+            if (ServletSupport.requireOwnedProject(id, caller, resp, repository) == null) return;
+            repository.deleteProjectById(id);
             resp.setStatus(HttpServletResponse.SC_OK);
             out.write("{\"deleted\":true,\"id\":" + id + "}");
         } catch (BackendDatabaseException e) {
@@ -145,7 +139,7 @@ public class ProjectServlet extends HttpServlet {
         }
     }
 
-    private ProjectEntity parseProjectPayload(String json) {
+    private ProjectEntity parseProjectPayload(String json, long ownerUserId) {
         Map<String, Object> root = JsonUtil.parseObject(json);
         String name = JsonUtil.getString(root, "projectName", "");
         if (name == null || name.isBlank()) {
@@ -162,6 +156,6 @@ public class ProjectServlet extends HttpServlet {
             throw new IllegalArgumentException("Thumbnail exceeds size limit");
         }
         long now = System.currentTimeMillis();
-        return new ProjectEntity(0, 1L, name, desc, rw, rl, rh, wc, fc, thumb, now, now);
+        return new ProjectEntity(0, ownerUserId, name, desc, rw, rl, rh, wc, fc, thumb, now, now);
     }
 }

@@ -11,14 +11,20 @@ import com.arstudio.exception.SurfaceNotDetectedException;
 import com.arstudio.model.geometry.CompoundGeometry;
 import com.arstudio.model.geometry.PrimitiveGeometry;
 import com.arstudio.servlet.AssetServlet;
+import com.arstudio.servlet.AuthServlet;
 import com.arstudio.servlet.EmbeddedServletServer;
 import com.arstudio.servlet.HealthServlet;
+import com.arstudio.servlet.JsonUtil;
 import com.arstudio.servlet.ObjectCatalogServlet;
 import com.arstudio.servlet.ProjectServlet;
 import com.arstudio.servlet.SceneServlet;
 import com.arstudio.servlet.VersionServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -63,6 +69,7 @@ public class Review2TestSuite {
         runTest("13. VersionServlet Snapshot & Restore Flow", Review2TestSuite::testVersionServlet);
         runTest("14. AssetServlet GLB/GLTF Validation & Upload", Review2TestSuite::testAssetServlet);
         runTest("15. Live HTTP Server & ES Module Serving", Review2TestSuite::testLiveHttpAssets);
+        runTest("16. AuthServlet, PBKDF2 Login, 401 & 403 Ownership Isolation", Review2TestSuite::testAuthAndOwnershipIsolation);
 
         System.out.printf("%nSummary: %d passed, %d failed%n", passed, failed);
         if (failed > 0) System.exit(1);
@@ -114,18 +121,38 @@ public class Review2TestSuite {
                 StandardCharsets.UTF_8);
 
         DatabaseManager db = new DatabaseManager(dbFile);
-        assertEquals(2, db.getSchemaVersion(), "Schema version");
+        assertEquals(3, db.getSchemaVersion(), "Schema version");
         SceneEntity migrated = db.findById(1L);
         assertTrue(migrated != null && "Legacy Room".equals(migrated.getSceneName()), "Legacy scene must migrate");
         assertEquals(1, migrated.getObjectCount(), "Migrated object count");
         assertEquals("#334155", migrated.getObjects().get(0).getMaterialColor());
+
+        // Also test real SQLite binary v1 -> v3 ALTER TABLE migration when sqlite-jdbc is on classpath
+        if ("SQLite-JDBC".equals(db.getStorageEngineName())) {
+            Path v1Db = tempDir.resolve("v1_sqlite.db");
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + v1Db.toAbsolutePath());
+                 Statement s = c.createStatement()) {
+                s.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE, display_name TEXT, role TEXT, created_at INTEGER)");
+                s.execute("CREATE TABLE scenes (id INTEGER PRIMARY KEY, scene_name TEXT, description TEXT, platform TEXT, created_at INTEGER, updated_at INTEGER, object_count INTEGER)");
+                s.execute("CREATE TABLE scene_objects (id INTEGER PRIMARY KEY, scene_id INTEGER, object_type TEXT, object_name TEXT, position_x REAL, position_y REAL, position_z REAL, rotation_x REAL, rotation_y REAL, rotation_z REAL, scale_x REAL, scale_y REAL, scale_z REAL, material_color TEXT)");
+                s.execute("CREATE TABLE object_catalog (id INTEGER PRIMARY KEY, object_name TEXT, object_type TEXT UNIQUE, description TEXT, default_color TEXT, triangles INTEGER, compound INTEGER, bounding_volume_m3 REAL)");
+                s.execute("INSERT INTO scenes VALUES (1, 'V1 SQLite Scene', 'Old DB', 'Android', 100, 100, 1)");
+                s.execute("INSERT INTO scene_objects VALUES (1, 1, 'CUBE', 'V1 Box', 0,0,0, 0,0,0, 1,1,1, '#0ea5e9')");
+                s.execute("PRAGMA user_version = 1");
+            }
+            DatabaseManager migratedJdbc = new DatabaseManager(v1Db);
+            SceneEntity s1 = migratedJdbc.findById(1L);
+            assertTrue(s1 != null && "V1 SQLite Scene".equals(s1.getSceneName()) && s1.getObjects().size() == 1,
+                    "SQLite binary v1 -> v3 migration must preserve scenes & objects");
+        }
     }
 
     private static void testSceneCreation() throws Exception {
         DatabaseManager db = new DatabaseManager(Files.createTempDirectory("ar_post").resolve("p.db"));
+        String tok = loginDemo(db);
         SceneServlet servlet = new SceneServlet(db);
         MockResponse resp = invoke(servlet, "POST", "/api/scenes", Map.of(),
-                "{\"sceneName\":\"Design Lab\",\"objects\":[{\"objectType\":\"SOFA\",\"objectName\":\"Teal Sofa\",\"posX\":1.0,\"posY\":0,\"posZ\":-0.5,\"rotY\":90,\"scaleX\":1.2,\"scaleY\":1.0,\"scaleZ\":1.2,\"materialColor\":\"#0f766e\",\"roughness\":0.65,\"metalness\":0.05,\"opacity\":0.95,\"materialPreset\":\"fabric\"}]}");
+                "{\"sceneName\":\"Design Lab\",\"objects\":[{\"objectType\":\"SOFA\",\"objectName\":\"Teal Sofa\",\"posX\":1.0,\"posY\":0,\"posZ\":-0.5,\"rotY\":90,\"scaleX\":1.2,\"scaleY\":1.0,\"scaleZ\":1.2,\"materialColor\":\"#0f766e\",\"roughness\":0.65,\"metalness\":0.05,\"opacity\":0.95,\"materialPreset\":\"fabric\"}]}", tok);
         assertEquals(201, resp.status, "POST status");
         assertTrue(resp.body.contains("\"materialPreset\":\"fabric\""), "Material preset persisted");
         assertTrue(resp.body.contains("\"roughness\":0.65"), "Roughness persisted");
@@ -133,32 +160,35 @@ public class Review2TestSuite {
 
     private static void testSceneRetrieval() throws Exception {
         DatabaseManager db = new DatabaseManager(Files.createTempDirectory("ar_get").resolve("g.db"));
+        String tok = loginDemo(db);
         SceneServlet servlet = new SceneServlet(db);
-        MockResponse list = invoke(servlet, "GET", "/api/scenes", Map.of(), "");
+        MockResponse list = invoke(servlet, "GET", "/api/scenes", Map.of(), "", tok);
         assertEquals(200, list.status, "GET list");
-        MockResponse single = invoke(servlet, "GET", "/api/scenes", Map.of("id", "1"), "");
+        MockResponse single = invoke(servlet, "GET", "/api/scenes", Map.of("id", "1"), "", tok);
         assertEquals(200, single.status, "GET single");
     }
 
     private static void testSceneUpdate() throws Exception {
         DatabaseManager db = new DatabaseManager(Files.createTempDirectory("ar_put").resolve("u.db"));
+        String tok = loginDemo(db);
         SceneServlet servlet = new SceneServlet(db);
         MockResponse created = invoke(servlet, "POST", "/api/scenes", Map.of(),
-                "{\"sceneName\":\"Before\",\"objects\":[{\"objectType\":\"CUBE\",\"materialColor\":\"#0ea5e9\"}]}");
+                "{\"sceneName\":\"Before\",\"objects\":[{\"objectType\":\"CUBE\",\"materialColor\":\"#0ea5e9\"}]}", tok);
         String id = extractId(created.body);
         MockResponse updated = invoke(servlet, "PUT", "/api/scenes", Map.of("id", id),
-                "{\"sceneName\":\"After\",\"objects\":[{\"objectType\":\"BED\",\"objectName\":\"Master Bed\",\"materialColor\":\"#475569\"}]}");
+                "{\"sceneName\":\"After\",\"objects\":[{\"objectType\":\"BED\",\"objectName\":\"Master Bed\",\"materialColor\":\"#475569\"}]}", tok);
         assertEquals(200, updated.status, "PUT status");
         assertTrue(updated.body.contains("\"sceneName\":\"After\"") && updated.body.contains("\"objectType\":\"BED\""), "PUT body");
     }
 
     private static void testSceneDelete() throws Exception {
         DatabaseManager db = new DatabaseManager(Files.createTempDirectory("ar_del").resolve("d.db"));
+        String tok = loginDemo(db);
         SceneServlet servlet = new SceneServlet(db);
-        MockResponse created = invoke(servlet, "POST", "/api/scenes", Map.of(), "{\"sceneName\":\"Temp\",\"objects\":[]}");
+        MockResponse created = invoke(servlet, "POST", "/api/scenes", Map.of(), "{\"sceneName\":\"Temp\",\"objects\":[]}", tok);
         String id = extractId(created.body);
-        assertEquals(200, invoke(servlet, "DELETE", "/api/scenes", Map.of("id", id), "").status, "DELETE");
-        assertEquals(404, invoke(servlet, "GET", "/api/scenes", Map.of("id", id), "").status, "GET deleted -> 404");
+        assertEquals(200, invoke(servlet, "DELETE", "/api/scenes", Map.of("id", id), "", tok).status, "DELETE");
+        assertEquals(404, invoke(servlet, "GET", "/api/scenes", Map.of("id", id), "", tok).status, "GET deleted -> 404");
     }
 
     private static void testObjectCatalog() throws Exception {
@@ -176,18 +206,19 @@ public class Review2TestSuite {
         DatabaseManager db = new DatabaseManager(Files.createTempDirectory("ar_hlth").resolve("h.db"));
         MockResponse resp = invoke(new HealthServlet(db), "GET", "/api/health", Map.of(), "");
         assertEquals(200, resp.status, "Health 200");
-        assertTrue(resp.body.contains("\"schemaVersion\":2") && resp.body.contains("\"catalogObjects\":16"), "Health metadata");
+        assertTrue(resp.body.contains("\"schemaVersion\":3") && resp.body.contains("\"catalogObjects\":16"), "Health metadata");
     }
 
     private static void testInvalidAndSecurityRequests() throws Exception {
         DatabaseManager db = new DatabaseManager(Files.createTempDirectory("ar_sec").resolve("s.db"));
+        String tok = loginDemo(db);
         SceneServlet servlet = new SceneServlet(db);
-        assertEquals(400, invoke(servlet, "POST", "/api/scenes", Map.of(), "{\"sceneName\":\"\"}").status, "Blank name -> 400");
+        assertEquals(400, invoke(servlet, "POST", "/api/scenes", Map.of(), "{\"sceneName\":\"\"}", tok).status, "Blank name -> 400");
         assertEquals(400, invoke(servlet, "POST", "/api/scenes", Map.of(),
-                "{\"sceneName\":\"XSS\",\"objects\":[{\"objectType\":\"CUBE\",\"materialColor\":\"red;alert(1)\"}]}").status, "Invalid hex color -> 400");
+                "{\"sceneName\":\"XSS\",\"objects\":[{\"objectType\":\"CUBE\",\"materialColor\":\"red;alert(1)\"}]}", tok).status, "Invalid hex color -> 400");
         assertEquals(400, invoke(servlet, "POST", "/api/scenes", Map.of(),
-                "{\"sceneName\":\"Bad\",\"objects\":[{\"objectType\":\"INVALID\"}]}").status, "Invalid object -> 400");
-        assertEquals(404, invoke(servlet, "PUT", "/api/scenes", Map.of("id", "99999"), "{\"sceneName\":\"X\"}").status, "Missing PUT -> 404");
+                "{\"sceneName\":\"Bad\",\"objects\":[{\"objectType\":\"INVALID\"}]}", tok).status, "Invalid object -> 400");
+        assertEquals(404, invoke(servlet, "PUT", "/api/scenes", Map.of("id", "99999"), "{\"sceneName\":\"X\"}", tok).status, "Missing PUT -> 404");
     }
 
     private static void testPersistenceAcrossRestart() throws Exception {
@@ -208,51 +239,54 @@ public class Review2TestSuite {
 
     private static void testProjectServlet() throws Exception {
         DatabaseManager db = new DatabaseManager(Files.createTempDirectory("ar_proj").resolve("pr.db"));
+        String tok = loginDemo(db);
         ProjectServlet ps = new ProjectServlet(db);
         MockResponse created = invoke(ps, "POST", "/api/projects", Map.of(),
-                "{\"projectName\":\"Apartment 3B\",\"description\":\"2BHK interior\",\"roomWidth\":7.5,\"roomLength\":6.0}");
+                "{\"projectName\":\"Apartment 3B\",\"description\":\"2BHK interior\",\"roomWidth\":7.5,\"roomLength\":6.0}", tok);
         assertEquals(201, created.status, "Project POST 201");
         String id = extractId(created.body);
 
-        MockResponse search = invoke(ps, "GET", "/api/projects", Map.of("q", "Apartment", "sort", "name"), "");
+        MockResponse search = invoke(ps, "GET", "/api/projects", Map.of("q", "Apartment", "sort", "name"), "", tok);
         assertTrue(search.body.contains("Apartment 3B"), "Project search");
 
-        MockResponse dup = invoke(ps, "POST", "/api/projects", Map.of("action", "duplicate", "id", id), "");
+        MockResponse dup = invoke(ps, "POST", "/api/projects", Map.of("action", "duplicate", "id", id), "", tok);
         assertEquals(201, dup.status, "Project duplicate 201");
         assertTrue(dup.body.contains("Apartment 3B (Copy)"), "Duplicated name");
 
-        assertEquals(200, invoke(ps, "DELETE", "/api/projects", Map.of("id", id), "").status, "Project DELETE");
+        assertEquals(200, invoke(ps, "DELETE", "/api/projects", Map.of("id", id), "", tok).status, "Project DELETE");
     }
 
     private static void testVersionServlet() throws Exception {
         DatabaseManager db = new DatabaseManager(Files.createTempDirectory("ar_ver").resolve("v.db"));
+        String tok = loginDemo(db);
         VersionServlet vs = new VersionServlet(db);
         MockResponse post = invoke(vs, "POST", "/api/versions", Map.of(),
-                "{\"projectId\":1,\"label\":\"v1 Layout\",\"snapshotJson\":\"{\\\"objects\\\":[]}\"}");
+                "{\"projectId\":1,\"label\":\"v1 Layout\",\"snapshotJson\":\"{\\\"objects\\\":[]}\"}", tok);
         assertEquals(201, post.status, "Version POST 201");
-        MockResponse list = invoke(vs, "GET", "/api/versions", Map.of("projectId", "1"), "");
+        MockResponse list = invoke(vs, "GET", "/api/versions", Map.of("projectId", "1"), "", tok);
         assertTrue(list.body.contains("v1 Layout"), "Version list");
-        // Missing FK projectId must fail with 400
-        assertEquals(400, invoke(vs, "POST", "/api/versions", Map.of(),
-                "{\"projectId\":99999,\"label\":\"Orphan\",\"snapshotJson\":\"{\\\"objects\\\":[]}\"}").status,
-                "Orphan projectId version must return 400");
+        // Missing FK projectId must fail with 404
+        assertEquals(404, invoke(vs, "POST", "/api/versions", Map.of(),
+                "{\"projectId\":99999,\"label\":\"Orphan\",\"snapshotJson\":\"{\\\"objects\\\":[]}\"}", tok).status,
+                "Missing projectId version must return 404");
     }
 
     private static void testAssetServlet() throws Exception {
         Path tmp = Files.createTempDirectory("ar_asset");
         DatabaseManager db = new DatabaseManager(tmp.resolve("a.db"));
+        String tok = loginDemo(db);
         AssetServlet as = new AssetServlet(db, tmp.resolve("uploads"));
 
         // Reject invalid GLB magic bytes
         String badB64 = Base64.getEncoder().encodeToString("NOT_GLB_DATA_12345".getBytes(StandardCharsets.UTF_8));
         assertEquals(400, invoke(as, "POST", "/api/assets", Map.of(),
-                "{\"projectId\":1,\"assetName\":\"Bad\",\"fileName\":\"../../evil.glb\",\"dataBase64\":\"" + badB64 + "\"}").status,
+                "{\"projectId\":1,\"assetName\":\"Bad\",\"fileName\":\"../../evil.glb\",\"dataBase64\":\"" + badB64 + "\"}", tok).status,
                 "Bad GLB magic must return 400");
 
         // Reject malformed GLTF JSON syntax
         String badGltf = Base64.getEncoder().encodeToString("{not_valid_json,,,}".getBytes(StandardCharsets.UTF_8));
         assertEquals(400, invoke(as, "POST", "/api/assets", Map.of(),
-                "{\"projectId\":1,\"assetName\":\"BadGltf\",\"fileName\":\"broken.gltf\",\"dataBase64\":\"" + badGltf + "\"}").status,
+                "{\"projectId\":1,\"assetName\":\"BadGltf\",\"fileName\":\"broken.gltf\",\"dataBase64\":\"" + badGltf + "\"}", tok).status,
                 "Malformed GLTF JSON must return 400");
 
         // Accept valid near-3MB GLB payload (~2.95 MB binary -> ~3.93 MB Base64 JSON)
@@ -260,18 +294,18 @@ public class Review2TestSuite {
         largeGlb[0] = 'g'; largeGlb[1] = 'l'; largeGlb[2] = 'T'; largeGlb[3] = 'F';
         String largeB64 = Base64.getEncoder().encodeToString(largeGlb);
         assertEquals(201, invoke(as, "POST", "/api/assets", Map.of(),
-                "{\"projectId\":1,\"assetName\":\"Large Model\",\"fileName\":\"large.glb\",\"dataBase64\":\"" + largeB64 + "\"}").status,
+                "{\"projectId\":1,\"assetName\":\"Large Model\",\"fileName\":\"large.glb\",\"dataBase64\":\"" + largeB64 + "\"}", tok).status,
                 "2.95MB GLB upload must succeed within 5MB body limit");
 
         // Valid GLTF JSON upload + both ?downloadId= and ?id= aliases
         String gltfB64 = Base64.getEncoder().encodeToString("{\"asset\":{\"version\":\"2.0\"}}".getBytes(StandardCharsets.UTF_8));
         MockResponse ok = invoke(as, "POST", "/api/assets", Map.of(),
-                "{\"projectId\":1,\"assetName\":\"Custom Lamp\",\"fileName\":\"lamp.gltf\",\"dataBase64\":\"" + gltfB64 + "\"}");
+                "{\"projectId\":1,\"assetName\":\"Custom Lamp\",\"fileName\":\"lamp.gltf\",\"dataBase64\":\"" + gltfB64 + "\"}", tok);
         assertEquals(201, ok.status, "Valid GLTF upload 201");
         String assetId = extractId(ok.body);
-        MockResponse dl = invoke(as, "GET", "/api/assets", Map.of("downloadId", assetId), "");
+        MockResponse dl = invoke(as, "GET", "/api/assets", Map.of("downloadId", assetId), "", tok);
         assertEquals(200, dl.status, "Download uploaded GLTF via ?downloadId=");
-        MockResponse dlAlias = invoke(as, "GET", "/api/assets", Map.of("id", assetId), "");
+        MockResponse dlAlias = invoke(as, "GET", "/api/assets", Map.of("id", assetId), "", tok);
         assertEquals(200, dlAlias.status, "Download uploaded GLTF via ?id=");
     }
 
@@ -295,6 +329,76 @@ public class Review2TestSuite {
         }
     }
 
+    private static void testAuthAndOwnershipIsolation() throws Exception {
+        Path tmp = Files.createTempDirectory("ar_auth");
+        DatabaseManager db = new DatabaseManager(tmp.resolve("auth.db"));
+        AuthServlet auth = new AuthServlet(db);
+        ProjectServlet ps = new ProjectServlet(db);
+        SceneServlet ss = new SceneServlet(db);
+        VersionServlet vs = new VersionServlet(db);
+        AssetServlet as = new AssetServlet(db, tmp.resolve("uploads"));
+
+        // 1. Unauthenticated requests must receive 401
+        assertEquals(401, invoke(auth, "GET", "/api/auth", Map.of(), "").status, "GET /api/auth unauth -> 401");
+        assertEquals(401, invoke(ps, "GET", "/api/projects", Map.of(), "").status, "GET /api/projects unauth -> 401");
+        assertEquals(401, invoke(ss, "GET", "/api/scenes", Map.of(), "").status, "GET /api/scenes unauth -> 401");
+        assertEquals(401, invoke(vs, "GET", "/api/versions", Map.of(), "").status, "GET /api/versions unauth -> 401");
+        assertEquals(401, invoke(as, "GET", "/api/assets", Map.of(), "").status, "GET /api/assets unauth -> 401");
+
+        // 2. Demo user login & bad password rejection
+        assertEquals(401, invoke(auth, "POST", "/api/auth", Map.of("action", "login"),
+                "{\"username\":\"arstudio-team\",\"password\":\"WrongPass\"}").status, "Wrong password -> 401");
+        String tokenA = loginDemo(db);
+        MockResponse meA = invoke(auth, "GET", "/api/auth", Map.of(), "", tokenA);
+        assertEquals(200, meA.status, "Authenticated GET /api/auth -> 200");
+
+        // User A creates a private scene inside project 1
+        MockResponse sceneA = invoke(ss, "POST", "/api/scenes", Map.of(),
+                "{\"projectId\":1,\"sceneName\":\"Private A\",\"objects\":[]}", tokenA);
+        assertEquals(201, sceneA.status, "User A scene create");
+        String sceneAId = extractId(sceneA.body);
+
+        // 3. Register User B + duplicate conflict check
+        MockResponse regB = invoke(auth, "POST", "/api/auth", Map.of("action", "register"),
+                "{\"username\":\"alice-dev\",\"displayName\":\"Alice\",\"password\":\"AlicePass123\"}");
+        assertEquals(201, regB.status, "Register User B -> 201");
+        String tokenB = JsonUtil.getString(JsonUtil.parseObject(regB.body), "token", "");
+        assertTrue(!tokenB.isEmpty(), "User B received session token");
+
+        assertEquals(409, invoke(auth, "POST", "/api/auth", Map.of("action", "register"),
+                "{\"username\":\"alice-dev\",\"displayName\":\"Alice\",\"password\":\"AlicePass123\"}").status,
+                "Duplicate username -> 409");
+
+        // 4. Cross-user ownership isolation: User B must get 403 on User A's project 1 & sceneAId!
+        assertEquals(403, invoke(ps, "GET", "/api/projects", Map.of("id", "1"), "", tokenB).status,
+                "User B GET project 1 -> 403");
+        assertEquals(403, invoke(ps, "DELETE", "/api/projects", Map.of("id", "1"), "", tokenB).status,
+                "User B DELETE project 1 -> 403");
+        assertEquals(403, invoke(ss, "GET", "/api/scenes", Map.of("id", sceneAId), "", tokenB).status,
+                "User B GET User A scene -> 403");
+        assertEquals(403, invoke(ss, "PUT", "/api/scenes", Map.of("id", sceneAId), "{\"sceneName\":\"Hacked\"}", tokenB).status,
+                "User B PUT User A scene -> 403");
+        assertEquals(403, invoke(vs, "POST", "/api/versions", Map.of(),
+                "{\"projectId\":1,\"label\":\"Hacked\",\"snapshotJson\":\"{}\"}", tokenB).status,
+                "User B POST version to User A project -> 403");
+
+        // User B listProjects only shows User B's own project (not project 1)
+        MockResponse projListB = invoke(ps, "GET", "/api/projects", Map.of(), "", tokenB);
+        assertTrue(!projListB.body.contains("Modern Study Workspace") && projListB.body.contains("Alice"),
+                "User B projects strictly isolated from User A");
+
+        // 5. Logout revokes session token
+        assertEquals(200, invoke(auth, "POST", "/api/auth", Map.of("action", "logout"), "{}", tokenB).status, "Logout -> 200");
+        assertEquals(401, invoke(ps, "GET", "/api/projects", Map.of(), "", tokenB).status, "Token revoked -> 401");
+    }
+
+    private static String loginDemo(DatabaseManager db) throws Exception {
+        MockResponse r = invoke(new AuthServlet(db), "POST", "/api/auth", Map.of("action", "login"),
+                "{\"username\":\"arstudio-team\",\"password\":\"Demo@1234\"}");
+        assertEquals(200, r.status, "Demo login must succeed");
+        return JsonUtil.getString(JsonUtil.parseObject(r.body), "token", "");
+    }
+
     private static String extractId(String json) {
         int idx = json.indexOf("\"id\":");
         int start = idx + 5;
@@ -310,6 +414,11 @@ public class Review2TestSuite {
 
     private static MockResponse invoke(jakarta.servlet.http.HttpServlet servlet,
                                        String method, String uri, Map<String, String> params, String body) throws Exception {
+        return invoke(servlet, method, uri, params, body, null);
+    }
+
+    private static MockResponse invoke(jakarta.servlet.http.HttpServlet servlet,
+                                       String method, String uri, Map<String, String> params, String body, String bearerToken) throws Exception {
         MockResponse result = new MockResponse();
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         PrintWriter writer = new PrintWriter(new OutputStreamWriter(buf, StandardCharsets.UTF_8), true);
@@ -319,6 +428,12 @@ public class Review2TestSuite {
             @Override public String getRequestURI() { return uri; }
             @Override public String getParameter(String name) { return params.get(name); }
             @Override public BufferedReader getReader() { return new BufferedReader(new StringReader(body)); }
+            @Override public String getHeader(String name) {
+                if ("Authorization".equalsIgnoreCase(name) && bearerToken != null && !bearerToken.isBlank()) {
+                    return "Bearer " + bearerToken;
+                }
+                return null;
+            }
         };
 
         HttpServletResponse resp = new HttpServletResponse() {
