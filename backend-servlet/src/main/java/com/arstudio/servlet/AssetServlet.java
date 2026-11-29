@@ -42,6 +42,9 @@ public class AssetServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         String downloadIdParam = req.getParameter("downloadId");
+        if (downloadIdParam == null || downloadIdParam.isBlank()) {
+            downloadIdParam = req.getParameter("id");
+        }
         if (downloadIdParam != null && !downloadIdParam.isBlank()) {
             long id = ServletSupport.parsePositiveId(downloadIdParam);
             if (id <= 0) {
@@ -132,9 +135,14 @@ public class AssetServlet extends HttpServlet {
                 }
                 mimeType = "model/gltf-binary";
             } else {
-                String txt = new String(bytes, StandardCharsets.UTF_8).trim();
-                if (!txt.startsWith("{") || !txt.endsWith("}")) {
-                    throw new IllegalArgumentException("Invalid GLTF JSON structure");
+                String txt = new String(bytes, StandardCharsets.UTF_8).replace("\uFEFF", "").trim();
+                try {
+                    Map<String, Object> parsedGltf = JsonUtil.parseObject(txt);
+                    if (parsedGltf.isEmpty()) {
+                        throw new IllegalArgumentException("Empty GLTF JSON payload");
+                    }
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("Invalid GLTF JSON structure: " + e.getMessage());
                 }
                 mimeType = "model/gltf+json";
             }

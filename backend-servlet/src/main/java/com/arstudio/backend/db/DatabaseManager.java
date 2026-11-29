@@ -362,7 +362,10 @@ public class DatabaseManager implements SceneRepository {
         long id = scene.getId() > 0 ? scene.getId() : sceneSeq.getAndIncrement();
         long now = System.currentTimeMillis();
         long created = scene.getCreatedAt() > 0 ? scene.getCreatedAt() : now;
-        long projectId = projectStore.containsKey(scene.getProjectId()) ? scene.getProjectId() : 1L;
+        long projectId = scene.getProjectId() > 0 ? scene.getProjectId() : 1L;
+        if (!projectStore.containsKey(projectId)) {
+            throw new BackendDatabaseException("Referenced project not found: " + projectId);
+        }
         List<PlacedObjectEntity> persistedObjects = copyObjectsForScene(id, scene.getObjects());
         SceneEntity persisted = new SceneEntity(
                 id, projectId, scene.getSceneName().trim(), scene.getDescription(),
@@ -905,6 +908,9 @@ public class DatabaseManager implements SceneRepository {
         long now = System.currentTimeMillis();
 
         if (!jdbcAvailable) {
+            if (!projectStore.containsKey(projectId)) {
+                throw new BackendDatabaseException("Referenced project not found: " + projectId);
+            }
             long id = versionSeq.getAndIncrement();
             ProjectVersionEntity v = new ProjectVersionEntity(id, projectId, nextVer, label, snapshotJson, now);
             versionStore.put(id, v);
@@ -1005,9 +1011,13 @@ public class DatabaseManager implements SceneRepository {
         }
         long now = asset.getCreatedAt() > 0 ? asset.getCreatedAt() : System.currentTimeMillis();
         if (!jdbcAvailable) {
+            long pid = asset.getProjectId() > 0 ? asset.getProjectId() : 1L;
+            if (!projectStore.containsKey(pid)) {
+                throw new BackendDatabaseException("Referenced project not found: " + pid);
+            }
             long id = assetSeq.getAndIncrement();
             AssetEntity saved = new AssetEntity(
-                    id, asset.getProjectId(), asset.getAssetName().trim(),
+                    id, pid, asset.getAssetName().trim(),
                     asset.getFileName(), asset.getMimeType(), asset.getFileSize(),
                     asset.getStoragePath(), now
             );

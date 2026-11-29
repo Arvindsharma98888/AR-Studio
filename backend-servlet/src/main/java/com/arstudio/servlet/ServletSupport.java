@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  */
 public final class ServletSupport {
 
-    public static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
+    public static final int MAX_BODY_BYTES = 5 * 1024 * 1024;
     public static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
 
     private ServletSupport() {}

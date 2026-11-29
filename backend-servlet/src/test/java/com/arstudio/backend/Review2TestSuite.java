@@ -232,6 +232,10 @@ public class Review2TestSuite {
         assertEquals(201, post.status, "Version POST 201");
         MockResponse list = invoke(vs, "GET", "/api/versions", Map.of("projectId", "1"), "");
         assertTrue(list.body.contains("v1 Layout"), "Version list");
+        // Missing FK projectId must fail with 400
+        assertEquals(400, invoke(vs, "POST", "/api/versions", Map.of(),
+                "{\"projectId\":99999,\"label\":\"Orphan\",\"snapshotJson\":\"{\\\"objects\\\":[]}\"}").status,
+                "Orphan projectId version must return 400");
     }
 
     private static void testAssetServlet() throws Exception {
@@ -245,14 +249,30 @@ public class Review2TestSuite {
                 "{\"projectId\":1,\"assetName\":\"Bad\",\"fileName\":\"../../evil.glb\",\"dataBase64\":\"" + badB64 + "\"}").status,
                 "Bad GLB magic must return 400");
 
-        // Valid GLTF JSON upload
+        // Reject malformed GLTF JSON syntax
+        String badGltf = Base64.getEncoder().encodeToString("{not_valid_json,,,}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(400, invoke(as, "POST", "/api/assets", Map.of(),
+                "{\"projectId\":1,\"assetName\":\"BadGltf\",\"fileName\":\"broken.gltf\",\"dataBase64\":\"" + badGltf + "\"}").status,
+                "Malformed GLTF JSON must return 400");
+
+        // Accept valid near-3MB GLB payload (~2.95 MB binary -> ~3.93 MB Base64 JSON)
+        byte[] largeGlb = new byte[2950 * 1024];
+        largeGlb[0] = 'g'; largeGlb[1] = 'l'; largeGlb[2] = 'T'; largeGlb[3] = 'F';
+        String largeB64 = Base64.getEncoder().encodeToString(largeGlb);
+        assertEquals(201, invoke(as, "POST", "/api/assets", Map.of(),
+                "{\"projectId\":1,\"assetName\":\"Large Model\",\"fileName\":\"large.glb\",\"dataBase64\":\"" + largeB64 + "\"}").status,
+                "2.95MB GLB upload must succeed within 5MB body limit");
+
+        // Valid GLTF JSON upload + both ?downloadId= and ?id= aliases
         String gltfB64 = Base64.getEncoder().encodeToString("{\"asset\":{\"version\":\"2.0\"}}".getBytes(StandardCharsets.UTF_8));
         MockResponse ok = invoke(as, "POST", "/api/assets", Map.of(),
                 "{\"projectId\":1,\"assetName\":\"Custom Lamp\",\"fileName\":\"lamp.gltf\",\"dataBase64\":\"" + gltfB64 + "\"}");
         assertEquals(201, ok.status, "Valid GLTF upload 201");
         String assetId = extractId(ok.body);
         MockResponse dl = invoke(as, "GET", "/api/assets", Map.of("downloadId", assetId), "");
-        assertEquals(200, dl.status, "Download uploaded GLTF");
+        assertEquals(200, dl.status, "Download uploaded GLTF via ?downloadId=");
+        MockResponse dlAlias = invoke(as, "GET", "/api/assets", Map.of("id", assetId), "");
+        assertEquals(200, dlAlias.status, "Download uploaded GLTF via ?id=");
     }
 
     private static void testLiveHttpAssets() throws Exception {
